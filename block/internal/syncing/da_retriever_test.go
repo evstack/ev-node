@@ -595,6 +595,34 @@ func TestDARetriever_ProcessBlobs_RejectsUnexpectedProposerBeforePendingHeader(t
 	require.Equal(t, correctHeader.Hash().String(), events[0].Header.Hash().String())
 }
 
+func TestDARetriever_ProcessBlobs_HoldsRotatedProposerHeaderUntilRotationIsApplied(t *testing.T) {
+	oldAddr, _, _ := buildSyncTestSigner(t)
+	newAddr, newPub, newSigner := buildSyncTestSigner(t)
+	gen := genesis.Genesis{ChainID: "tchain", InitialHeight: 1, StartTime: time.Now().Add(-time.Second), ProposerAddress: oldAddr}
+
+	r := newTestDARetriever(t, nil, config.DefaultConfig(), gen)
+	rotated := false
+	r.setExpectedProposerProvider(func(uint64) ([]byte, bool) {
+		if rotated {
+			return newAddr, true
+		}
+		return oldAddr, true
+	})
+
+	dataBin, data := makeSignedDataBytes(t, gen.ChainID, 5, newAddr, newPub, newSigner, 1)
+	hdrBin, hdr := makeSignedHeaderBytes(t, gen.ChainID, 5, newAddr, newPub, newSigner, nil, &data.Data, nil)
+
+	require.Empty(t, r.processBlobs(context.Background(), [][]byte{hdrBin, dataBin}, 100))
+	_, included := r.cache.GetHeaderDAIncludedByHash(hdr.Hash().String())
+	require.False(t, included)
+
+	rotated = true
+	events := r.processBlobs(context.Background(), nil, 101)
+	require.Len(t, events, 1)
+	require.Equal(t, hdr.Hash().String(), events[0].Header.Hash().String())
+	require.Equal(t, data.Data.DACommitment().String(), events[0].Data.DACommitment().String())
+}
+
 func TestDARetriever_ProcessBlobs_ReplacesFutureHeaderOnceExpectedProposerIsKnown(t *testing.T) {
 	expectedAddr, expectedPub, expectedSigner := buildSyncTestSigner(t)
 	wrongAddr, wrongPub, wrongSigner := buildSyncTestSigner(t)
