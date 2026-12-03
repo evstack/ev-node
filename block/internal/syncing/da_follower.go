@@ -104,16 +104,20 @@ func (f *daFollower) HandleEvent(ctx context.Context, ev datypes.SubscriptionEve
 	}
 
 	events := f.retriever.ProcessBlobs(ctx, ev.Blobs, ev.Height)
-	if len(events) == 0 {
-		return errors.New("skip inline: no complete events") // Split namespace, subscriber rolls back
-	}
-
+	completed := false
 	for _, event := range events {
 		if err := f.eventSink.PipeEvent(ctx, event); err != nil {
 			f.logger.Warn().Err(err).Uint64("da_height", ev.Height).
 				Msg("failed to pipe inline event, catchup will retry")
 			return err // Actual pipe failure, subscriber rolls back
 		}
+		completed = completed || event.DaHeight == ev.Height
+	}
+	// Events from earlier DA heights, e.g. held for a proposer rotation, say
+	// nothing about this height: with split namespaces its other half may still
+	// be on its way.
+	if !completed {
+		return errors.New("skip inline: no complete events at this height") // subscriber rolls back
 	}
 
 	f.logger.Debug().Uint64("da_height", ev.Height).Int("events", len(events)).

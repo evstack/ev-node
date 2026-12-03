@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"connectrpc.com/connect"
 	"github.com/celestiaorg/go-square/v3/share"
 	"github.com/libp2p/go-libp2p/core/crypto"
 	"github.com/stretchr/testify/require"
@@ -81,9 +82,8 @@ func TestDAInclusionWithUnexpectedSignerBlobs(t *testing.T) {
 	nw.awaitHeight(t, node, 20, 30*time.Second)
 	synced := nw.height(t, node)
 
-	// Every height is at or below the node's height, so none is its "next"
-	// height: the retriever skips the proposer check, and the syncer drops the
-	// pair as already processed without validating it.
+	// Every height is at or below the node's height, so the blobs are settled
+	// against the stored blocks, which another key's blobs never match.
 	for h := uint64(1); h <= synced; h++ {
 		nw.other.postBlock(t, followedDA, h)
 	}
@@ -213,9 +213,11 @@ func (n *daSyncNet) awaitHeight(t *testing.T, rpc string, want uint64, timeout t
 func (n *daSyncNet) daIncludedHeight(t *testing.T, rpc string) uint64 {
 	t.Helper()
 	bz, err := nodeclient.NewClient(rpc).GetMetadata(t.Context(), store.DAIncludedHeightKey)
-	if err != nil || len(bz) != 8 {
+	if connect.CodeOf(err) == connect.CodeNotFound {
 		return 0
 	}
+	require.NoError(t, err)
+	require.Len(t, bz, 8)
 	return binary.LittleEndian.Uint64(bz)
 }
 

@@ -334,12 +334,14 @@ func (r *daRetriever) matchPending(ctx context.Context) []common.DAHeightEvent {
 	events := make([]common.DAHeightEvent, 0, len(r.pendingHeaders))
 
 	for height, candidates := range r.pendingHeaders {
+		// Read before isSynced: once the height is synced the prediction falls
+		// back to the genesis proposer.
+		expected := r.expectedProposerFor(height)
 		// Left over from a failed load or synced since settleSyncedHeights ran:
 		// it is settled against the stored block on the next pass.
 		if r.isSynced(height) {
 			continue
 		}
-		expected := r.expectedProposerFor(height)
 
 		for i, candidate := range candidates {
 			header := candidate.header
