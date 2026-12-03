@@ -35,6 +35,7 @@ type CacheManager interface {
 	SetHeaderSeen(hash string, blockHeight uint64)
 	GetHeaderDAIncludedByHash(hash string) (uint64, bool)
 	GetHeaderDAIncludedByHeight(blockHeight uint64) (uint64, bool)
+	GetHeaderDAIncludedByHeightAndHash(blockHeight uint64, hash string) (uint64, bool)
 	SetHeaderDAIncluded(hash string, daHeight uint64, blockHeight uint64)
 	RemoveHeaderDAIncluded(hash string)
 
@@ -43,6 +44,7 @@ type CacheManager interface {
 	SetDataSeen(hash string, blockHeight uint64)
 	GetDataDAIncludedByHash(daCommitmentHash string) (uint64, bool)
 	GetDataDAIncludedByHeight(blockHeight uint64) (uint64, bool)
+	GetDataDAIncludedByHeightAndHash(blockHeight uint64, daCommitmentHash string) (uint64, bool)
 	SetDataDAIncluded(daCommitmentHash string, daHeight uint64, blockHeight uint64)
 	RemoveDataDAIncluded(hash string)
 
@@ -157,6 +159,10 @@ func (m *implementation) GetHeaderDAIncludedByHeight(blockHeight uint64) (uint64
 	return m.headerCache.getDAIncludedByHeight(blockHeight)
 }
 
+func (m *implementation) GetHeaderDAIncludedByHeightAndHash(blockHeight uint64, hash string) (uint64, bool) {
+	return m.headerCache.getDAIncludedByHeightAndHash(blockHeight, hash)
+}
+
 func (m *implementation) SetHeaderDAIncluded(hash string, daHeight uint64, blockHeight uint64) {
 	m.headerCache.setDAIncluded(hash, daHeight, blockHeight)
 }
@@ -184,6 +190,10 @@ func (m *implementation) GetDataDAIncludedByHash(daCommitmentHash string) (uint6
 
 func (m *implementation) GetDataDAIncludedByHeight(blockHeight uint64) (uint64, bool) {
 	return m.dataCache.getDAIncludedByHeight(blockHeight)
+}
+
+func (m *implementation) GetDataDAIncludedByHeightAndHash(blockHeight uint64, daCommitmentHash string) (uint64, bool) {
+	return m.dataCache.getDAIncludedByHeightAndHash(blockHeight, daCommitmentHash)
 }
 
 func (m *implementation) SetDataDAIncluded(daCommitmentHash string, daHeight uint64, blockHeight uint64) {

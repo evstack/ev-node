@@ -335,20 +335,20 @@ func (s *Submitter) processDAInclusionLoop() {
 				nextHeight := currentDAIncluded + 1
 
 				// Get block data first
-				_, data, err := s.store.GetBlockData(s.ctx, nextHeight)
+				header, data, err := s.store.GetBlockData(s.ctx, nextHeight)
 				if err != nil {
 					break
 				}
 
 				// Check if this height is DA included
-				if included, err := s.IsHeightDAIncluded(nextHeight, data); err != nil || !included {
+				if included, err := s.IsHeightDAIncluded(nextHeight, header, data); err != nil || !included {
 					break
 				}
 
 				s.logger.Debug().Uint64("height", nextHeight).Msg("advancing DA included height")
 
 				// Set node height to DA height mapping using already retrieved data
-				if err := s.setNodeHeightToDAHeight(s.ctx, nextHeight, data, currentDAIncluded == 0); err != nil {
+				if err := s.setNodeHeightToDAHeight(s.ctx, nextHeight, header, data, currentDAIncluded == 0); err != nil {
 					s.logger.Error().Err(err).Uint64("height", nextHeight).Msg("failed to set node height to DA height mapping")
 					break
 				}
@@ -446,10 +446,10 @@ func (s *Submitter) sendCriticalError(err error) {
 
 // setNodeHeightToDAHeight persists the DA heights for a block's header and data.
 // For empty-tx blocks, both use the header DA height since no data blob is posted.
-func (s *Submitter) setNodeHeightToDAHeight(ctx context.Context, height uint64, data *types.Data, genesisInclusion bool) error {
+func (s *Submitter) setNodeHeightToDAHeight(ctx context.Context, height uint64, header *types.SignedHeader, data *types.Data, genesisInclusion bool) error {
 	dataHash := data.DACommitment()
 
-	daHeightForHeader, ok := s.cache.GetHeaderDAIncludedByHeight(height)
+	daHeightForHeader, ok := s.cache.GetHeaderDAIncludedByHeightAndHash(height, header.Hash().String())
 	if !ok {
 		return fmt.Errorf("header for height %d not found in cache", height)
 	}
@@ -462,7 +462,7 @@ func (s *Submitter) setNodeHeightToDAHeight(ctx context.Context, height uint64, 
 	// For empty transactions, use the same DA height as the header.
 	dataDAHeight := daHeightForHeader
 	if !bytes.Equal(dataHash, common.DataHashForEmptyTxs) {
-		daHeightForData, ok := s.cache.GetDataDAIncludedByHeight(height)
+		daHeightForData, ok := s.cache.GetDataDAIncludedByHeightAndHash(height, dataHash.String())
 		if !ok {
 			return fmt.Errorf("data for height %d not found in cache", height)
 		}
@@ -488,8 +488,11 @@ func (s *Submitter) setNodeHeightToDAHeight(ctx context.Context, height uint64, 
 	return nil
 }
 
-// IsHeightDAIncluded reports whether the block at height has been DA-included.
-func (s *Submitter) IsHeightDAIncluded(height uint64, data *types.Data) (bool, error) {
+// IsHeightDAIncluded reports whether the stored block at height has been
+// DA-included. The markers must be for this block: a header or data at the
+// same height from another proposer, e.g. one rotated out before it was
+// applied, does not count.
+func (s *Submitter) IsHeightDAIncluded(height uint64, header *types.SignedHeader, data *types.Data) (bool, error) {
 	// Already finalized — cache entries were cleared, but we know it's included.
 	if height <= s.GetDAIncludedHeight() {
 		return true, nil
@@ -506,8 +509,8 @@ func (s *Submitter) IsHeightDAIncluded(height uint64, data *types.Data) (bool, e
 
 	dataCommitment := data.DACommitment()
 
-	_, headerIncluded := s.cache.GetHeaderDAIncludedByHeight(height)
-	_, dataIncluded := s.cache.GetDataDAIncludedByHeight(height)
+	_, headerIncluded := s.cache.GetHeaderDAIncludedByHeightAndHash(height, header.Hash().String())
+	_, dataIncluded := s.cache.GetDataDAIncludedByHeightAndHash(height, dataCommitment.String())
 
 	dataIncluded = bytes.Equal(dataCommitment, common.DataHashForEmptyTxs) || dataIncluded
 

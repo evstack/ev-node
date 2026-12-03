@@ -884,9 +884,8 @@ func (s *Syncer) releaseHeldDAEvents(ctx context.Context) {
 		return
 	}
 	for _, event := range releaser.releaseHeld(ctx) {
-		if err := s.PipeEvent(ctx, event); err != nil {
-			return
-		}
+		// On cancellation PipeEvent keeps the event as pending, so carry on.
+		_ = s.PipeEvent(ctx, event)
 	}
 }
 
