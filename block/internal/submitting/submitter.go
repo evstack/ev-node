@@ -166,8 +166,53 @@ func (s *Submitter) Stop() error {
 	case <-time.After(5 * time.Second):
 		s.logger.Warn().Msg("submitter shutdown timed out waiting for goroutines, proceeding anyway")
 	}
+	s.flushOwnPending()
 	s.logger.Info().Msg("submitter stopped")
 	return nil
+}
+
+// flushTimeout bounds the final submission on stop, so an unavailable DA
+// layer cannot hold up shutdown or a hand-over to a new proposer.
+const flushTimeout = 10 * time.Second
+
+// flushOwnPending submits what this node produced but has not yet posted.
+// Only a block's producer can sign it for DA, so a proposer demoted by a
+// rotation that stops without posting leaves a gap no other node can fill.
+// The executor is stopped before the submitter, so no new blocks arrive.
+// Raft is skipped: its nodes share one key and the new leader resumes from
+// the replicated last submitted height, so a flush would only duplicate blobs.
+func (s *Submitter) flushOwnPending() {
+	if s.signer == nil || s.daSubmitter == nil || s.config.Raft.Enable {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), flushTimeout)
+	defer cancel()
+
+	if s.headerSubmissionMtx.TryLock() {
+		headers, marshalled, err := s.cache.GetPendingHeaders(ctx)
+		if err == nil {
+			if headers, marshalled = s.ownPendingHeaders(ctx, headers, marshalled); len(headers) > 0 {
+				err = s.daSubmitter.SubmitHeaders(ctx, headers, marshalled, s.cache, s.signer)
+			}
+		}
+		s.headerSubmissionMtx.Unlock()
+		if err != nil {
+			s.logger.Warn().Err(err).Msg("failed to flush pending headers on stop")
+		}
+	}
+
+	if s.dataSubmissionMtx.TryLock() {
+		data, marshalled, err := s.cache.GetPendingData(ctx)
+		if err == nil {
+			if data, marshalled = s.ownPendingData(ctx, data, marshalled); len(data) > 0 {
+				err = s.daSubmitter.SubmitData(ctx, data, marshalled, s.cache, s.signer)
+			}
+		}
+		s.dataSubmissionMtx.Unlock()
+		if err != nil {
+			s.logger.Warn().Err(err).Msg("failed to flush pending data on stop")
+		}
+	}
 }
 
 // daSubmissionLoop handles submission of headers and data to DA layer (aggregator nodes only)
@@ -208,6 +253,10 @@ func (s *Submitter) daSubmissionLoop() {
 						headers, marshalledHeaders, err := s.cache.GetPendingHeaders(s.ctx)
 						if err != nil {
 							s.logger.Error().Err(err).Msg("failed to get pending headers for batching decision")
+							return
+						}
+						headers, marshalledHeaders = s.ownPendingHeaders(s.ctx, headers, marshalledHeaders)
+						if len(headers) == 0 {
 							return
 						}
 
@@ -268,6 +317,10 @@ func (s *Submitter) daSubmissionLoop() {
 						signedDataList, marshalledData, err := s.cache.GetPendingData(s.ctx)
 						if err != nil {
 							s.logger.Error().Err(err).Msg("failed to get pending data for batching decision")
+							return
+						}
+						signedDataList, marshalledData = s.ownPendingData(s.ctx, signedDataList, marshalledData)
+						if len(signedDataList) == 0 {
 							return
 						}
 
@@ -375,8 +428,83 @@ func (s *Submitter) processDAInclusionLoop() {
 				// This can only be performed after the height has been persisted to store
 				s.cache.DeleteHeight(nextHeight)
 			}
+			s.skipDAIncludedSubmissions(s.ctx)
 		}
 	}
+}
+
+// ownPendingHeaders returns the first run of pending headers produced by the
+// local signer, moving the cursor past any produced by another proposer before it.
+func (s *Submitter) ownPendingHeaders(ctx context.Context, headers []*types.SignedHeader, marshalled [][]byte) ([]*types.SignedHeader, [][]byte) {
+	addr, err := s.signer.GetAddress()
+	if err != nil {
+		s.logger.Error().Err(err).Msg("failed to get signer address")
+		return nil, nil
+	}
+	start, end := ownRun(len(headers), func(i int) (bool, error) {
+		return signedBy(headers[i], addr), nil
+	})
+	if start > 0 {
+		s.cache.SetLastSubmittedHeaderHeight(ctx, headers[start-1].Height())
+	}
+	return headers[start:end], marshalled[start:end]
+}
+
+// ownPendingData is ownPendingHeaders for data, which takes its producer from
+// the header stored at the same height.
+func (s *Submitter) ownPendingData(ctx context.Context, data []*types.SignedData, marshalled [][]byte) ([]*types.SignedData, [][]byte) {
+	addr, err := s.signer.GetAddress()
+	if err != nil {
+		s.logger.Error().Err(err).Msg("failed to get signer address")
+		return nil, nil
+	}
+	start, end := ownRun(len(data), func(i int) (bool, error) {
+		header, err := s.store.GetHeader(ctx, data[i].Height())
+		if err != nil {
+			return false, err
+		}
+		return signedBy(header, addr), nil
+	})
+	if start > 0 {
+		s.cache.SetLastSubmittedDataHeight(ctx, data[start-1].Height())
+	}
+	return data[start:end], marshalled[start:end]
+}
+
+// ownRun returns the bounds of the first run of items the local signer
+// produced. Only a block's producer can sign its DA envelope and data, so
+// another proposer's blocks are left to it: leading ones are skipped, and the
+// run stops before the next one so the submission cursor stays contiguous.
+// An item whose producer cannot be determined ends the run without skipping it.
+func ownRun(n int, isOwn func(i int) (bool, error)) (start, end int) {
+	for ; start < n; start++ {
+		own, err := isOwn(start)
+		if err != nil {
+			return start, start
+		}
+		if own {
+			break
+		}
+	}
+	for end = start; end < n; end++ {
+		if own, err := isOwn(end); err != nil || !own {
+			break
+		}
+	}
+	return start, end
+}
+
+func signedBy(header *types.SignedHeader, addr []byte) bool {
+	return len(header.Signer.Address) == 0 || bytes.Equal(header.Signer.Address, addr)
+}
+
+// skipDAIncludedSubmissions moves the pending submission cursors past the DA
+// included height, so a node promoted after syncing does not walk every block
+// it synced before reaching its own.
+func (s *Submitter) skipDAIncludedSubmissions(ctx context.Context) {
+	h := s.GetDAIncludedHeight()
+	s.cache.SetLastSubmittedHeaderHeight(ctx, h)
+	s.cache.SetLastSubmittedDataHeight(ctx, h)
 }
 
 // setFinalWithRetry sets the final height in executor with retry logic.
@@ -422,6 +550,7 @@ func (s *Submitter) SetDAIncludedHeight(height uint64) {
 func (s *Submitter) initializeDAIncludedHeight(ctx context.Context) error {
 	if height, err := s.store.GetMetadata(ctx, store.DAIncludedHeightKey); err == nil && len(height) == 8 {
 		s.SetDAIncludedHeight(binary.LittleEndian.Uint64(height))
+		s.skipDAIncludedSubmissions(ctx)
 	}
 	return nil
 }
