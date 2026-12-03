@@ -550,7 +550,7 @@ func (r *daRetriever) tryDecodeData(bz []byte) (*types.Data, []byte) {
 		return nil, nil
 	}
 
-	if err := assertValidSignedData(&signedData, r.genesis); err != nil {
+	if err := assertValidSignedData(&signedData); err != nil {
 		r.logger.Debug().Err(err).Msg("invalid signed data")
 		return nil, nil
 	}
