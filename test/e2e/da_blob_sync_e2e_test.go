@@ -31,18 +31,18 @@ import (
 // chain's DA namespaces, and check that full nodes are not affected by them.
 
 const (
-	outsiderChainID  = "testing"
-	outsiderHeaderNS = "outsider-hdr-ns"
-	outsiderDataNS   = "outsider-data-ns"
+	daSyncChainID  = "testing"
+	daSyncHeaderNS = "da-sync-hdr-ns"
+	daSyncDataNS   = "da-sync-data-ns"
 )
 
-// A full node syncing only from DA must not stall when an outsider pre-posts
+// A full node syncing only from DA must not stall when another key pre-posts
 // signed data for a future height.
-func TestDAOutsiderDataDoesNotStallDASync(t *testing.T) {
-	nw := startOutsiderNet(t)
+func TestDASyncWithUnexpectedSignerData(t *testing.T) {
+	nw := startDASyncNet(t)
 	target := nw.seqHeight(t) + 50
 
-	nw.outsider.postData(t, nw.daAddr, target)
+	nw.other.postData(t, nw.daAddr, target)
 
 	p2pNode := nw.startFullNode(t, nw.daAddr, true)
 	daNode := nw.startFullNode(t, nw.daAddr, false)
@@ -52,15 +52,15 @@ func TestDAOutsiderDataDoesNotStallDASync(t *testing.T) {
 	nw.awaitHeight(t, daNode, target+5, 30*time.Second)
 }
 
-// A full node syncing only from DA must not stall when an outsider pre-posts
+// A full node syncing only from DA must not stall when another key pre-posts
 // headers for future heights.
-func TestDAOutsiderHeaderDoesNotStallDASync(t *testing.T) {
-	nw := startOutsiderNet(t)
+func TestDASyncWithUnexpectedSignerHeaders(t *testing.T) {
+	nw := startDASyncNet(t)
 	from := nw.seqHeight(t) + 50
 	const squatted = 10
 
 	for h := from; h < from+squatted; h++ {
-		nw.outsider.postPhantomHeader(t, nw.daAddr, h)
+		nw.other.postPhantomHeader(t, nw.daAddr, h)
 	}
 
 	daNode := nw.startFullNode(t, nw.daAddr, false)
@@ -72,9 +72,9 @@ func TestDAOutsiderHeaderDoesNotStallDASync(t *testing.T) {
 // A full node must not report blocks as DA-included when the sequencer never
 // posted them to the DA layer the node follows. The sequencer submits to its
 // own DA; the full node syncs blocks over P2P and follows a second DA that
-// only the outsider posts to.
-func TestDAOutsiderBlobsDoNotForgeDAInclusion(t *testing.T) {
-	nw := startOutsiderNet(t)
+// only another key posts to.
+func TestDAInclusionWithUnexpectedSignerBlobs(t *testing.T) {
+	nw := startDASyncNet(t)
 	followedDA := nw.startLocalDA(t)
 
 	node := nw.startFullNode(t, followedDA, true)
@@ -85,16 +85,16 @@ func TestDAOutsiderBlobsDoNotForgeDAInclusion(t *testing.T) {
 	// height: the retriever skips the proposer check, and the syncer drops the
 	// pair as already processed without validating it.
 	for h := uint64(1); h <= synced; h++ {
-		nw.outsider.postBlock(t, followedDA, h)
+		nw.other.postBlock(t, followedDA, h)
 	}
 
 	time.Sleep(10 * time.Second)
 	if got := nw.daIncludedHeight(t, node); got > 0 {
-		t.Fatalf("full node reported DA-included height %d (outsider covered 1..%d) although the sequencer posted nothing to its DA", got, synced)
+		t.Fatalf("full node reported DA-included height %d (other signer covered 1..%d) although the sequencer posted nothing to its DA", got, synced)
 	}
 }
 
-type outsiderNet struct {
+type daSyncNet struct {
 	sut     *SystemUnderTest
 	workDir string
 	daAddr  string
@@ -102,13 +102,13 @@ type outsiderNet struct {
 	seqRPC  string
 	seqP2P  string
 
-	outsider *outsider
+	other *otherSigner
 }
 
-func startOutsiderNet(t *testing.T) *outsiderNet {
+func startDASyncNet(t *testing.T) *daSyncNet {
 	t.Helper()
 	flag.Parse()
-	n := &outsiderNet{sut: NewSystemUnderTest(t), workDir: t.TempDir(), outsider: newOutsider(t)}
+	n := &daSyncNet{sut: NewSystemUnderTest(t), workDir: t.TempDir(), other: newOtherSigner(t)}
 	n.daAddr = n.startLocalDA(t)
 
 	n.seqHome = filepath.Join(n.workDir, "sequencer")
@@ -117,7 +117,7 @@ func startOutsiderNet(t *testing.T) *outsiderNet {
 
 	out, err := n.sut.RunCmd(binaryPath, "init",
 		"--home="+n.seqHome,
-		"--chain_id="+outsiderChainID,
+		"--chain_id="+daSyncChainID,
 		"--evnode.node.aggregator",
 		"--evnode.signer.passphrase_file="+passphrase,
 	)
@@ -133,8 +133,8 @@ func startOutsiderNet(t *testing.T) *outsiderNet {
 		"--evnode.node.block_time=100ms",
 		"--evnode.da.block_time=500ms",
 		"--evnode.da.address="+n.daAddr,
-		"--evnode.da.namespace="+outsiderHeaderNS,
-		"--evnode.da.data_namespace="+outsiderDataNS,
+		"--evnode.da.namespace="+daSyncHeaderNS,
+		"--evnode.da.data_namespace="+daSyncDataNS,
 		fmt.Sprintf("--evnode.rpc.address=127.0.0.1:%d", rpcPort),
 		fmt.Sprintf("--evnode.p2p.listen_address=/ip4/127.0.0.1/tcp/%d", p2pPort),
 		fmt.Sprintf("--kv-endpoint=127.0.0.1:%d", mustGetAvailablePort(t)),
@@ -144,7 +144,7 @@ func startOutsiderNet(t *testing.T) *outsiderNet {
 	return n
 }
 
-func (n *outsiderNet) startLocalDA(t *testing.T) string {
+func (n *daSyncNet) startLocalDA(t *testing.T) string {
 	t.Helper()
 	port := mustGetAvailablePort(t)
 	n.sut.ExecCmdWithLogPrefix(fmt.Sprintf("local-da-%d", port), filepath.Join(filepath.Dir(binaryPath), "local-da"), "-port", fmt.Sprint(port))
@@ -161,19 +161,19 @@ func (n *outsiderNet) startLocalDA(t *testing.T) string {
 
 // startFullNode starts a full node following daAddr, peered with the sequencer
 // over P2P only when withP2P is set. It returns the node's RPC URL.
-func (n *outsiderNet) startFullNode(t *testing.T, daAddr string, withP2P bool) string {
+func (n *daSyncNet) startFullNode(t *testing.T, daAddr string, withP2P bool) string {
 	t.Helper()
 	rpcPort, p2pPort := mustGetAvailablePort(t), mustGetAvailablePort(t)
 	home := filepath.Join(n.workDir, fmt.Sprintf("fullnode-%d", rpcPort))
-	out, err := n.sut.RunCmd(binaryPath, "init", "--home="+home, "--chain_id="+outsiderChainID)
+	out, err := n.sut.RunCmd(binaryPath, "init", "--home="+home, "--chain_id="+daSyncChainID)
 	require.NoError(t, err, out)
 	MustCopyFile(t, filepath.Join(n.seqHome, "config", "genesis.json"), filepath.Join(home, "config", "genesis.json"))
 
 	args := []string{"start",
 		"--home=" + home,
 		"--evnode.da.address=" + daAddr,
-		"--evnode.da.namespace=" + outsiderHeaderNS,
-		"--evnode.da.data_namespace=" + outsiderDataNS,
+		"--evnode.da.namespace=" + daSyncHeaderNS,
+		"--evnode.da.data_namespace=" + daSyncDataNS,
 		"--evnode.da.block_time=500ms",
 		"--evnode.log.level=debug",
 		fmt.Sprintf("--evnode.rpc.address=127.0.0.1:%d", rpcPort),
@@ -189,7 +189,7 @@ func (n *outsiderNet) startFullNode(t *testing.T, daAddr string, withP2P bool) s
 	return rpc
 }
 
-func (n *outsiderNet) height(t *testing.T, rpc string) uint64 {
+func (n *daSyncNet) height(t *testing.T, rpc string) uint64 {
 	t.Helper()
 	state, err := nodeclient.NewClient(rpc).GetState(t.Context())
 	if err != nil {
@@ -198,9 +198,9 @@ func (n *outsiderNet) height(t *testing.T, rpc string) uint64 {
 	return state.LastBlockHeight
 }
 
-func (n *outsiderNet) seqHeight(t *testing.T) uint64 { return n.height(t, n.seqRPC) }
+func (n *daSyncNet) seqHeight(t *testing.T) uint64 { return n.height(t, n.seqRPC) }
 
-func (n *outsiderNet) awaitHeight(t *testing.T, rpc string, want uint64, timeout time.Duration) {
+func (n *daSyncNet) awaitHeight(t *testing.T, rpc string, want uint64, timeout time.Duration) {
 	t.Helper()
 	for deadline := time.Now().Add(timeout); time.Now().Before(deadline); time.Sleep(200 * time.Millisecond) {
 		if n.height(t, rpc) >= want {
@@ -210,7 +210,7 @@ func (n *outsiderNet) awaitHeight(t *testing.T, rpc string, want uint64, timeout
 	t.Fatalf("%s stuck at height %d, want >= %d (sequencer at %d)", rpc, n.height(t, rpc), want, n.seqHeight(t))
 }
 
-func (n *outsiderNet) daIncludedHeight(t *testing.T, rpc string) uint64 {
+func (n *daSyncNet) daIncludedHeight(t *testing.T, rpc string) uint64 {
 	t.Helper()
 	bz, err := nodeclient.NewClient(rpc).GetMetadata(t.Context(), store.DAIncludedHeightKey)
 	if err != nil || len(bz) != 8 {
@@ -219,13 +219,13 @@ func (n *outsiderNet) daIncludedHeight(t *testing.T, rpc string) uint64 {
 	return binary.LittleEndian.Uint64(bz)
 }
 
-type outsider struct {
+type otherSigner struct {
 	signer signer.Signer
 	pub    crypto.PubKey
 	addr   []byte
 }
 
-func newOutsider(t *testing.T) *outsider {
+func newOtherSigner(t *testing.T) *otherSigner {
 	t.Helper()
 	priv, pub, err := crypto.GenerateEd25519Key(rand.Reader)
 	require.NoError(t, err)
@@ -233,38 +233,38 @@ func newOutsider(t *testing.T) *outsider {
 	require.NoError(t, err)
 	addr, err := s.GetAddress()
 	require.NoError(t, err)
-	return &outsider{signer: s, pub: pub, addr: addr}
+	return &otherSigner{signer: s, pub: pub, addr: addr}
 }
 
-// postData posts outsider-signed data with valid metadata for height.
-func (o *outsider) postData(t *testing.T, daAddr string, height uint64) {
+// postData posts data signed by another key with valid metadata for height.
+func (o *otherSigner) postData(t *testing.T, daAddr string, height uint64) {
 	t.Helper()
 	submitBlobs(t, daAddr, o.dataBlob(t, o.data(height)))
 }
 
-// postBlock posts an outsider header and the data its DataHash commits to.
-func (o *outsider) postBlock(t *testing.T, daAddr string, height uint64) {
+// postBlock posts a header signed by another key and the data its DataHash commits to.
+func (o *otherSigner) postBlock(t *testing.T, daAddr string, height uint64) {
 	t.Helper()
 	d := o.data(height)
 	submitBlobs(t, daAddr, o.headerBlob(t, height, d.Time(), d.DACommitment()), o.dataBlob(t, d))
 }
 
-// postPhantomHeader posts an outsider header for height whose DataHash points
+// postPhantomHeader posts a header signed by another key for height whose DataHash points
 // at data that never lands.
-func (o *outsider) postPhantomHeader(t *testing.T, daAddr string, height uint64) {
+func (o *otherSigner) postPhantomHeader(t *testing.T, daAddr string, height uint64) {
 	t.Helper()
 	phantom := types.Data{Txs: types.Txs{types.Tx(fmt.Sprintf("phantom-%d", height))}}
 	submitBlobs(t, daAddr, o.headerBlob(t, height, time.Now(), phantom.DACommitment()))
 }
 
-func (o *outsider) data(height uint64) types.Data {
+func (o *otherSigner) data(height uint64) types.Data {
 	return types.Data{
-		Metadata: &types.Metadata{ChainID: outsiderChainID, Height: height, Time: uint64(time.Now().UnixNano())},
-		Txs:      types.Txs{types.Tx(fmt.Sprintf("outsider-%d", height))},
+		Metadata: &types.Metadata{ChainID: daSyncChainID, Height: height, Time: uint64(time.Now().UnixNano())},
+		Txs:      types.Txs{types.Tx(fmt.Sprintf("other-%d", height))},
 	}
 }
 
-func (o *outsider) dataBlob(t *testing.T, d types.Data) *blobrpc.Blob {
+func (o *otherSigner) dataBlob(t *testing.T, d types.Data) *blobrpc.Blob {
 	t.Helper()
 	payload, err := d.MarshalBinary()
 	require.NoError(t, err)
@@ -273,15 +273,15 @@ func (o *outsider) dataBlob(t *testing.T, d types.Data) *blobrpc.Blob {
 	sd := types.SignedData{Data: d, Signature: sig, Signer: types.Signer{PubKey: o.pub, Address: o.addr}}
 	bz, err := sd.MarshalBinary()
 	require.NoError(t, err)
-	return newBlob(t, outsiderDataNS, bz)
+	return newBlob(t, daSyncDataNS, bz)
 }
 
-// headerBlob builds an outsider header wrapped in a DA envelope signed by the outsider.
-func (o *outsider) headerBlob(t *testing.T, height uint64, ts time.Time, dataHash types.Hash) *blobrpc.Blob {
+// headerBlob builds a header signed by another key, wrapped in a DA envelope signed by that key.
+func (o *otherSigner) headerBlob(t *testing.T, height uint64, ts time.Time, dataHash types.Hash) *blobrpc.Blob {
 	t.Helper()
 	h := types.SignedHeader{
 		Header: types.Header{
-			BaseHeader:      types.BaseHeader{ChainID: outsiderChainID, Height: height, Time: uint64(ts.UnixNano())},
+			BaseHeader:      types.BaseHeader{ChainID: daSyncChainID, Height: height, Time: uint64(ts.UnixNano())},
 			DataHash:        dataHash,
 			ProposerAddress: o.addr,
 		},
@@ -298,7 +298,7 @@ func (o *outsider) headerBlob(t *testing.T, height uint64, ts time.Time, dataHas
 	require.NoError(t, err)
 	bz, err := h.MarshalDAEnvelope(envelopeSig)
 	require.NoError(t, err)
-	return newBlob(t, outsiderHeaderNS, bz)
+	return newBlob(t, daSyncHeaderNS, bz)
 }
 
 func newBlob(t *testing.T, namespace string, bz []byte) *blobrpc.Blob {

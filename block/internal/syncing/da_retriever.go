@@ -69,7 +69,7 @@ type daRetriever struct {
 	// candidate: it is not marked DA included and does not displace another
 	// blob until it is authenticated. Candidates for future heights are kept
 	// without a cap; growing them costs one paid blob per entry, and a cap
-	// would let an outsider crowd out the header of a newly rotated proposer.
+	// would let another key crowd out the header of a newly rotated proposer.
 	// Transient: rebuilt from DA on restart.
 	pendingHeaders map[uint64][]pendingHeader
 	pendingData    map[uint64][]pendingData

@@ -304,14 +304,14 @@ func TestDARetriever_RetrieveFromDA_TwoNamespaces_Success(t *testing.T) {
 	assert.Equal(t, uint64(9), events[0].Data.Height())
 }
 
-func TestDARetriever_ProcessBlobs_OutsiderDataDoesNotClaimHeight(t *testing.T) {
+func TestDARetriever_ProcessBlobs_UnexpectedSignerDataDoesNotClaimHeight(t *testing.T) {
 	addr, pub, signer := buildSyncTestSigner(t)
-	_, outsiderPub, outsiderSigner := buildSyncTestSigner(t)
+	_, otherPub, otherSigner := buildSyncTestSigner(t)
 	gen := genesis.Genesis{ChainID: "tchain", InitialHeight: 1, StartTime: time.Now().Add(-time.Second), ProposerAddress: addr}
 	r := newTestDARetriever(t, nil, config.DefaultConfig(), gen)
 
-	outsiderBin, _ := makeSignedDataBytes(t, gen.ChainID, 5, nil, outsiderPub, outsiderSigner, 3)
-	require.Empty(t, r.processBlobs(context.Background(), [][]byte{outsiderBin}, 10))
+	otherBin, _ := makeSignedDataBytes(t, gen.ChainID, 5, nil, otherPub, otherSigner, 3)
+	require.Empty(t, r.processBlobs(context.Background(), [][]byte{otherBin}, 10))
 
 	dataBin, data := makeSignedDataBytes(t, gen.ChainID, 5, addr, pub, signer, 2)
 	hdrBin, hdr := makeSignedHeaderBytes(t, gen.ChainID, 5, addr, pub, signer, nil, &data.Data, nil)
@@ -322,34 +322,34 @@ func TestDARetriever_ProcessBlobs_OutsiderDataDoesNotClaimHeight(t *testing.T) {
 	require.NoError(t, types.Validate(hdr, events[0].Data))
 }
 
-func TestDARetriever_ProcessBlobs_OutsiderDataDoesNotReplaceEmptyData(t *testing.T) {
+func TestDARetriever_ProcessBlobs_UnexpectedSignerDataDoesNotReplaceEmptyData(t *testing.T) {
 	addr, pub, signer := buildSyncTestSigner(t)
-	_, outsiderPub, outsiderSigner := buildSyncTestSigner(t)
+	_, otherPub, otherSigner := buildSyncTestSigner(t)
 	gen := genesis.Genesis{ChainID: "tchain", InitialHeight: 1, StartTime: time.Now().Add(-time.Second), ProposerAddress: addr}
 	r := newTestDARetriever(t, nil, config.DefaultConfig(), gen)
 
-	outsiderBin, _ := makeSignedDataBytes(t, gen.ChainID, 5, nil, outsiderPub, outsiderSigner, 3)
+	otherBin, _ := makeSignedDataBytes(t, gen.ChainID, 5, nil, otherPub, otherSigner, 3)
 	hdrBin, _ := makeSignedHeaderBytes(t, gen.ChainID, 5, addr, pub, signer, nil, nil, nil)
-	events := r.processBlobs(context.Background(), [][]byte{outsiderBin, hdrBin}, 10)
+	events := r.processBlobs(context.Background(), [][]byte{otherBin, hdrBin}, 10)
 
 	require.Len(t, events, 1)
 	require.Empty(t, events[0].Data.Txs)
 }
 
-func TestDARetriever_ProcessBlobs_OutsiderHeaderDoesNotClaimHeight(t *testing.T) {
+func TestDARetriever_ProcessBlobs_UnexpectedSignerHeaderDoesNotClaimHeight(t *testing.T) {
 	addr, pub, signer := buildSyncTestSigner(t)
-	outsiderAddr, outsiderPub, outsiderSigner := buildSyncTestSigner(t)
+	otherAddr, otherPub, otherSigner := buildSyncTestSigner(t)
 	gen := genesis.Genesis{ChainID: "tchain", InitialHeight: 1, StartTime: time.Now().Add(-time.Second), ProposerAddress: addr}
 	r := newTestDARetriever(t, nil, config.DefaultConfig(), gen)
 
 	dataBin, data := makeSignedDataBytes(t, gen.ChainID, 5, addr, pub, signer, 2)
 	hdrBin, hdr := makeSignedHeaderBytes(t, gen.ChainID, 5, addr, pub, signer, nil, &data.Data, nil)
-	// Signed by the outsider, and a second one that only copies the proposer address.
-	outsiderBin, outsiderHdr := makeSignedHeaderBytes(t, gen.ChainID, 5, outsiderAddr, outsiderPub, outsiderSigner, nil, &data.Data, nil)
-	spoofedBin, spoofedHdr := makeSignedHeaderBytes(t, gen.ChainID, 5, addr, outsiderPub, outsiderSigner, nil, &data.Data, nil)
+	// Signed by another key, and a second one that only copies the proposer address.
+	otherBin, otherHdr := makeSignedHeaderBytes(t, gen.ChainID, 5, otherAddr, otherPub, otherSigner, nil, &data.Data, nil)
+	spoofedBin, spoofedHdr := makeSignedHeaderBytes(t, gen.ChainID, 5, addr, otherPub, otherSigner, nil, &data.Data, nil)
 
-	require.Empty(t, r.processBlobs(context.Background(), [][]byte{outsiderBin, spoofedBin, dataBin}, 10))
-	for _, h := range []*types.SignedHeader{outsiderHdr, spoofedHdr} {
+	require.Empty(t, r.processBlobs(context.Background(), [][]byte{otherBin, spoofedBin, dataBin}, 10))
+	for _, h := range []*types.SignedHeader{otherHdr, spoofedHdr} {
 		_, included := r.cache.GetHeaderDAIncludedByHash(h.Hash().String())
 		require.False(t, included)
 	}
@@ -361,20 +361,20 @@ func TestDARetriever_ProcessBlobs_OutsiderHeaderDoesNotClaimHeight(t *testing.T)
 
 func TestDARetriever_ProcessBlobs_SyncedHeightMarksOnlyStoredBlock(t *testing.T) {
 	addr, pub, signer := buildSyncTestSigner(t)
-	outsiderAddr, outsiderPub, outsiderSigner := buildSyncTestSigner(t)
+	otherAddr, otherPub, otherSigner := buildSyncTestSigner(t)
 	gen := genesis.Genesis{ChainID: "tchain", InitialHeight: 1, StartTime: time.Now().Add(-time.Second), ProposerAddress: addr}
 	r := newTestDARetriever(t, nil, config.DefaultConfig(), gen)
 
 	dataBin, data := makeSignedDataBytes(t, gen.ChainID, 5, addr, pub, signer, 2)
 	hdrBin, hdr := makeSignedHeaderBytes(t, gen.ChainID, 5, addr, pub, signer, nil, &data.Data, nil)
-	fakeDataBin, fakeData := makeSignedDataBytes(t, gen.ChainID, 5, outsiderAddr, outsiderPub, outsiderSigner, 3)
-	fakeHdrBin, _ := makeSignedHeaderBytes(t, gen.ChainID, 5, outsiderAddr, outsiderPub, outsiderSigner, nil, &fakeData.Data, nil)
+	fakeDataBin, fakeData := makeSignedDataBytes(t, gen.ChainID, 5, otherAddr, otherPub, otherSigner, 3)
+	fakeHdrBin, _ := makeSignedHeaderBytes(t, gen.ChainID, 5, otherAddr, otherPub, otherSigner, nil, &fakeData.Data, nil)
 
 	r.setSyncedHeaderProvider(func(height uint64) (*types.SignedHeader, bool, error) {
 		return hdr, height <= 5, nil
 	})
 
-	// A self-consistent block from an outsider for a height the node holds.
+	// A self-consistent block signed by another key for a height the node holds.
 	require.Empty(t, r.processBlobs(context.Background(), [][]byte{fakeHdrBin, fakeDataBin}, 10))
 	_, headerIncluded := r.cache.GetHeaderDAIncludedByHeight(5)
 	_, dataIncluded := r.cache.GetDataDAIncludedByHeight(5)
@@ -413,13 +413,13 @@ func resignHeader(t *testing.T, real *types.SignedHeader, pub crypto.PubKey, sig
 
 func TestDARetriever_ProcessBlobs_ResignedHeaderCopyDoesNotReplaceRealHeader(t *testing.T) {
 	addr, pub, signer := buildSyncTestSigner(t)
-	_, outsiderPub, outsiderSigner := buildSyncTestSigner(t)
+	_, otherPub, otherSigner := buildSyncTestSigner(t)
 	gen := genesis.Genesis{ChainID: "tchain", InitialHeight: 1, StartTime: time.Now().Add(-time.Second), ProposerAddress: addr}
 	r := newTestDARetriever(t, nil, config.DefaultConfig(), gen)
 
 	dataBin, data := makeSignedDataBytes(t, gen.ChainID, 5, addr, pub, signer, 2)
 	hdrBin, hdr := makeSignedHeaderBytes(t, gen.ChainID, 5, addr, pub, signer, nil, &data.Data, nil)
-	copies := resignHeader(t, hdr, outsiderPub, outsiderSigner)
+	copies := resignHeader(t, hdr, otherPub, otherSigner)
 
 	require.Empty(t, r.processBlobs(context.Background(), append(copies, dataBin), 10))
 	require.False(t, r.strictMode)
@@ -431,7 +431,7 @@ func TestDARetriever_ProcessBlobs_ResignedHeaderCopyDoesNotReplaceRealHeader(t *
 
 func TestDARetriever_ProcessBlobs_SyncedHeightIgnoresResignedHeaderCopy(t *testing.T) {
 	addr, pub, signer := buildSyncTestSigner(t)
-	_, outsiderPub, outsiderSigner := buildSyncTestSigner(t)
+	_, otherPub, otherSigner := buildSyncTestSigner(t)
 	gen := genesis.Genesis{ChainID: "tchain", InitialHeight: 1, StartTime: time.Now().Add(-time.Second), ProposerAddress: addr}
 	r := newTestDARetriever(t, nil, config.DefaultConfig(), gen)
 
@@ -440,7 +440,7 @@ func TestDARetriever_ProcessBlobs_SyncedHeightIgnoresResignedHeaderCopy(t *testi
 		return hdr, height <= 5, nil
 	})
 
-	require.Empty(t, r.processBlobs(context.Background(), resignHeader(t, hdr, outsiderPub, outsiderSigner), 10))
+	require.Empty(t, r.processBlobs(context.Background(), resignHeader(t, hdr, otherPub, otherSigner), 10))
 	_, included := r.cache.GetHeaderDAIncludedByHeight(5)
 	require.False(t, included)
 	require.False(t, r.strictMode)
@@ -448,7 +448,7 @@ func TestDARetriever_ProcessBlobs_SyncedHeightIgnoresResignedHeaderCopy(t *testi
 
 func TestDARetriever_ProcessBlobs_SyncedHeightRejectsDataWithWrongMetadata(t *testing.T) {
 	addr, pub, signer := buildSyncTestSigner(t)
-	_, outsiderPub, outsiderSigner := buildSyncTestSigner(t)
+	_, otherPub, otherSigner := buildSyncTestSigner(t)
 	gen := genesis.Genesis{ChainID: "tchain", InitialHeight: 1, StartTime: time.Now().Add(-time.Second), ProposerAddress: addr}
 	r := newTestDARetriever(t, nil, config.DefaultConfig(), gen)
 
@@ -459,7 +459,7 @@ func TestDARetriever_ProcessBlobs_SyncedHeightRejectsDataWithWrongMetadata(t *te
 	})
 
 	// Same transactions as the stored block, different timestamp.
-	wrongTimeBin, _ := makeSignedDataBytesWithTime(t, gen.ChainID, 5, nil, outsiderPub, outsiderSigner, 2, uint64(data.Time().UnixNano())+1)
+	wrongTimeBin, _ := makeSignedDataBytesWithTime(t, gen.ChainID, 5, nil, otherPub, otherSigner, 2, uint64(data.Time().UnixNano())+1)
 	require.Empty(t, r.processBlobs(context.Background(), [][]byte{wrongTimeBin}, 10))
 	_, included := r.cache.GetDataDAIncludedByHeight(5)
 	require.False(t, included)
@@ -467,7 +467,7 @@ func TestDARetriever_ProcessBlobs_SyncedHeightRejectsDataWithWrongMetadata(t *te
 
 func TestDARetriever_ProcessBlobs_PrefersDataSignedByProposer(t *testing.T) {
 	addr, pub, signer := buildSyncTestSigner(t)
-	_, outsiderPub, outsiderSigner := buildSyncTestSigner(t)
+	_, otherPub, otherSigner := buildSyncTestSigner(t)
 	gen := genesis.Genesis{ChainID: "tchain", InitialHeight: 1, StartTime: time.Now().Add(-time.Second), ProposerAddress: addr}
 	r := newTestDARetriever(t, nil, config.DefaultConfig(), gen)
 
@@ -478,9 +478,9 @@ func TestDARetriever_ProcessBlobs_PrefersDataSignedByProposer(t *testing.T) {
 	forged := types.Data{Metadata: &types.Metadata{ChainID: gen.ChainID, Height: 5, Time: uint64(data.Time().UnixNano()), LastDataHash: types.Hash("forged")}, Txs: data.Txs}
 	payload, err := forged.MarshalBinary()
 	require.NoError(t, err)
-	sig, err := outsiderSigner.Sign(t.Context(), payload)
+	sig, err := otherSigner.Sign(t.Context(), payload)
 	require.NoError(t, err)
-	forgedBin, err := (&types.SignedData{Data: forged, Signature: sig, Signer: types.Signer{PubKey: outsiderPub}}).MarshalBinary()
+	forgedBin, err := (&types.SignedData{Data: forged, Signature: sig, Signer: types.Signer{PubKey: otherPub}}).MarshalBinary()
 	require.NoError(t, err)
 
 	events := r.processBlobs(context.Background(), [][]byte{forgedBin, dataBin, hdrBin}, 10)
