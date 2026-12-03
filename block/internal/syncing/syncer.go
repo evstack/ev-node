@@ -868,7 +868,26 @@ func (s *Syncer) trySyncNextBlockWithState(ctx context.Context, event *common.DA
 
 	s.removePendingDAData(event)
 
+	if !bytes.Equal(currentState.NextProposerAddress, newState.NextProposerAddress) {
+		s.releaseHeldDAEvents(ctx)
+	}
+
 	return nil
+}
+
+// releaseHeldDAEvents hands over DA blocks held back until the rotation that
+// was just applied. In subscription mode nothing else rechecks them until
+// another blob lands in the chain's namespaces.
+func (s *Syncer) releaseHeldDAEvents(ctx context.Context) {
+	releaser, ok := s.daRetriever.(heldEventReleaser)
+	if !ok {
+		return
+	}
+	for _, event := range releaser.releaseHeld(ctx) {
+		if err := s.PipeEvent(ctx, event); err != nil {
+			return
+		}
+	}
 }
 
 func (s *Syncer) removePendingDAData(event *common.DAHeightEvent) {

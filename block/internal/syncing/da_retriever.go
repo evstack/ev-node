@@ -32,6 +32,10 @@ type pendingDataCleaner interface {
 	removePendingData(height uint64)
 }
 
+type heldEventReleaser interface {
+	releaseHeld(ctx context.Context) []common.DAHeightEvent
+}
+
 type expectedProposerProvider func(height uint64) ([]byte, bool)
 
 // syncedHeaderProvider returns the stored header for a height the node has
@@ -479,6 +483,15 @@ func (r *daRetriever) markDataDAIncluded(candidate pendingData) {
 		Uint64("da_height", candidate.daHeight).
 		Uint64("height", candidate.data.Height()).
 		Msg("data marked as DA included")
+}
+
+// releaseHeld returns held candidates that have become valid, e.g. once a
+// proposer rotation is applied.
+func (r *daRetriever) releaseHeld(ctx context.Context) []common.DAHeightEvent {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	return r.matchPending(ctx)
 }
 
 func (r *daRetriever) removePendingData(height uint64) {

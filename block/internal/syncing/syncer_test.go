@@ -626,6 +626,57 @@ func TestProcessHeightEvent_SyncsAndUpdatesState(t *testing.T) {
 	assert.Equal(t, uint64(1), st1.LastBlockHeight)
 }
 
+func TestProcessHeightEvent_ReleasesHeldDABlockWhenRotationIsApplied(t *testing.T) {
+	st := store.New(dssync.MutexWrap(datastore.NewMapDatastore()))
+	cm, err := cache.NewManager(config.DefaultConfig(), st, zerolog.Nop())
+	require.NoError(t, err)
+
+	oldAddr, oldPub, oldSigner := buildSyncTestSigner(t)
+	newAddr, newPub, newSigner := buildSyncTestSigner(t)
+	gen := genesis.Genesis{ChainID: "tchain", InitialHeight: 1, StartTime: time.Now().Add(-time.Second), ProposerAddress: oldAddr}
+
+	mockExec := testmocks.NewMockExecutor(t)
+	mockExec.EXPECT().InitChain(mock.Anything, mock.Anything, uint64(1), "tchain").Return([]byte("app0"), nil).Once()
+	mockHeaderStore := extmocks.NewMockStore[*types.P2PSignedHeader](t)
+	mockHeaderStore.EXPECT().Height().Return(uint64(0)).Maybe()
+	mockDataStore := extmocks.NewMockStore[*types.P2PData](t)
+	mockDataStore.EXPECT().Height().Return(uint64(0)).Maybe()
+
+	errChan := make(chan error, 1)
+	s := NewSyncer(st, mockExec, nil, cm, common.NopMetrics(), config.DefaultConfig(), gen,
+		mockHeaderStore, mockDataStore, zerolog.Nop(), common.DefaultBlockOptions(), errChan, nil)
+	require.NoError(t, s.initializeState())
+	s.ctx = t.Context()
+
+	r := newTestDARetriever(t, nil, config.DefaultConfig(), gen)
+	r.setExpectedProposerProvider(s.expectedProposerForHeight)
+	r.setSyncedHeaderProvider(s.syncedHeader)
+	s.daRetriever = r
+
+	// The new proposer's block lands on DA before the rotation block is applied.
+	nextDataBin, nextData := makeSignedDataBytes(t, gen.ChainID, 2, newAddr, newPub, newSigner, 1)
+	nextHeaderBin, nextHeader := makeSignedHeaderBytes(t, gen.ChainID, 2, newAddr, newPub, newSigner, nil, &nextData.Data, nil)
+	require.Empty(t, r.processBlobs(t.Context(), [][]byte{nextHeaderBin, nextDataBin}, 7))
+
+	lastState := s.getLastState()
+	data := makeData(gen.ChainID, 1, 0)
+	_, hdr := makeSignedHeaderBytes(t, gen.ChainID, 1, oldAddr, oldPub, oldSigner, lastState.AppHash, data, nil)
+	mockExec.EXPECT().ExecuteTxs(mock.Anything, mock.Anything, uint64(1), mock.Anything, lastState.AppHash).
+		Return(execution.ExecuteResult{UpdatedStateRoot: []byte("app1"), NextProposerAddress: newAddr}, nil).Once()
+
+	s.processHeightEvent(t.Context(), &common.DAHeightEvent{Header: hdr, Data: data, Source: common.SourceDA, DaHeight: 6})
+	requireEmptyChan(t, errChan)
+	require.Equal(t, newAddr, s.getLastState().NextProposerAddress)
+
+	select {
+	case event := <-s.heightInCh:
+		require.Equal(t, nextHeader.Hash().String(), event.Header.Hash().String())
+		require.Equal(t, uint64(7), event.DaHeight)
+	default:
+		t.Fatal("held block was not released after the rotation was applied")
+	}
+}
+
 func TestProcessHeightEvent_AlreadyProcessedDADataDoesNotAccumulate(t *testing.T) {
 	const alreadyProcessedBlocks = 8
 
