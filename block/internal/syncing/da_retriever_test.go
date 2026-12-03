@@ -630,6 +630,57 @@ func TestDARetriever_RetrieveFromDA_ReleasesRotatedProposerBlockAtEmptyHeight(t 
 	require.Equal(t, uint64(102), events[0].DaHeight, "the block is complete at the DA height its data was posted, not where it was released")
 }
 
+func TestDARetriever_ProcessBlobs_SyncedBlockCompletesAtSecondHalf(t *testing.T) {
+	addr, pub, signer := buildSyncTestSigner(t)
+	otherAddr, otherPub, otherSigner := buildSyncTestSigner(t)
+	gen := genesis.Genesis{ChainID: "tchain", InitialHeight: 1, StartTime: time.Now().Add(-time.Second), ProposerAddress: addr}
+	r := newTestDARetriever(t, nil, config.DefaultConfig(), gen)
+
+	dataBin, data := makeSignedDataBytes(t, gen.ChainID, 5, addr, pub, signer, 2)
+	hdrBin, hdr := makeSignedHeaderBytes(t, gen.ChainID, 5, addr, pub, signer, nil, &data.Data, nil)
+	otherDataBin, _ := makeSignedDataBytes(t, gen.ChainID, 5, otherAddr, otherPub, otherSigner, 3)
+	r.setSyncedHeaderProvider(func(height uint64) (*types.SignedHeader, bool, error) { return hdr, height <= 5, nil })
+
+	require.Empty(t, r.processBlobs(context.Background(), [][]byte{hdrBin, otherDataBin}, 10))
+	_, included := r.cache.GetHeaderDAIncludedByHash(hdr.Hash().String())
+	require.True(t, included)
+	require.Len(t, r.pendingHeaders[5], 1, "the stored header waits for its data")
+	require.Empty(t, r.pendingData[5], "data that is not the stored block's is dropped")
+
+	events := r.processBlobs(context.Background(), [][]byte{dataBin}, 12)
+	require.Len(t, events, 1)
+	require.Equal(t, uint64(12), events[0].DaHeight)
+	_, included = r.cache.GetDataDAIncludedByHeight(5)
+	require.True(t, included)
+	require.NotContains(t, r.pendingHeaders, uint64(5))
+	require.NotContains(t, r.pendingData, uint64(5))
+	require.NotContains(t, r.heldKeys, uint64(5))
+}
+
+func TestDARetriever_ProcessBlobs_HoldsEachCopyOnce(t *testing.T) {
+	addr, _, _ := buildSyncTestSigner(t)
+	otherAddr, otherPub, otherSigner := buildSyncTestSigner(t)
+	gen := genesis.Genesis{ChainID: "tchain", InitialHeight: 1, StartTime: time.Now().Add(-time.Second), ProposerAddress: addr}
+	r := newTestDARetriever(t, nil, config.DefaultConfig(), gen)
+
+	var blobs [][]byte
+	for i := range 3 {
+		dataBin, data := makeSignedDataBytes(t, gen.ChainID, 100, otherAddr, otherPub, otherSigner, i+1)
+		hdrBin, _ := makeSignedHeaderBytes(t, gen.ChainID, 100, otherAddr, otherPub, otherSigner, nil, &data.Data, nil)
+		blobs = append(blobs, hdrBin, dataBin)
+	}
+	require.Empty(t, r.processBlobs(context.Background(), blobs, 10))
+	require.Empty(t, r.processBlobs(context.Background(), blobs, 11))
+	require.Len(t, r.pendingHeaders[100], 3)
+	require.Len(t, r.pendingData[100], 3)
+	require.Len(t, r.heldKeys[100], 6)
+
+	r.removePendingData(100)
+	r.pendingHeaders[100] = nil
+	r.prune(100)
+	require.NotContains(t, r.heldKeys, uint64(100))
+}
+
 func TestDARetriever_ProcessBlobs_DropsHeaderWithMismatchedSignerAddress(t *testing.T) {
 	addr, pub, signer := buildSyncTestSigner(t)
 	otherAddr, _, _ := buildSyncTestSigner(t)

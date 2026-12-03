@@ -57,6 +57,15 @@ type pendingData struct {
 	daHeight uint64
 }
 
+// candidateKey identifies a held blob, so each copy is held once.
+type candidateKey struct {
+	data      bool
+	envelope  bool
+	hash      string
+	signature string
+	signer    string
+}
+
 // daRetriever handles DA retrieval operations for syncing
 type daRetriever struct {
 	client  da.Client
@@ -77,6 +86,9 @@ type daRetriever struct {
 	// Transient: rebuilt from DA on restart.
 	pendingHeaders map[uint64][]pendingHeader
 	pendingData    map[uint64][]pendingData
+	// heldKeys deduplicates candidates per height in constant time: anyone can
+	// post many distinct blobs for one height.
+	heldKeys map[uint64]map[candidateKey]struct{}
 
 	// strictMode indicates if the node has seen an authenticated DAHeaderEnvelope
 	// and should now reject all legacy/unsigned headers.
@@ -97,6 +109,7 @@ func NewDARetriever(
 		logger:         logger.With().Str("component", "da_retriever").Logger(),
 		pendingHeaders: make(map[uint64][]pendingHeader),
 		pendingData:    make(map[uint64][]pendingData),
+		heldKeys:       make(map[uint64]map[candidateKey]struct{}),
 		strictMode:     false,
 	}
 }
@@ -258,29 +271,62 @@ func (r *daRetriever) processBlobs(ctx context.Context, blobs [][]byte, daHeight
 }
 
 func (r *daRetriever) addPendingHeader(candidate pendingHeader) {
-	height := candidate.header.Height()
-	for _, existing := range r.pendingHeaders[height] {
-		if existing.envelope == candidate.envelope && sameSignedHeader(existing.header, candidate.header) {
-			return
-		}
+	header := candidate.header
+	key := candidateKey{
+		envelope:  candidate.envelope,
+		hash:      string(header.Hash()),
+		signature: string(header.Signature),
+		signer:    string(signerAddress(header)),
 	}
-	r.pendingHeaders[height] = append(r.pendingHeaders[height], candidate)
+	if r.hold(header.Height(), key) {
+		r.pendingHeaders[header.Height()] = append(r.pendingHeaders[header.Height()], candidate)
+	}
 }
 
 func (r *daRetriever) addPendingData(candidate pendingData) {
-	height := candidate.data.Height()
-	for _, existing := range r.pendingData[height] {
-		if bytes.Equal(existing.hash, candidate.hash) && bytes.Equal(existing.signer, candidate.signer) {
-			return
-		}
+	key := candidateKey{data: true, hash: string(candidate.hash), signer: string(candidate.signer)}
+	if r.hold(candidate.data.Height(), key) {
+		r.pendingData[candidate.data.Height()] = append(r.pendingData[candidate.data.Height()], candidate)
 	}
-	r.pendingData[height] = append(r.pendingData[height], candidate)
+}
+
+// hold records key for height and reports whether it was new.
+func (r *daRetriever) hold(height uint64, key candidateKey) bool {
+	if r.heldKeys == nil {
+		r.heldKeys = make(map[uint64]map[candidateKey]struct{})
+	}
+	keys := r.heldKeys[height]
+	if keys == nil {
+		keys = make(map[candidateKey]struct{})
+		r.heldKeys[height] = keys
+	}
+	if _, ok := keys[key]; ok {
+		return false
+	}
+	keys[key] = struct{}{}
+	return true
+}
+
+// prune drops empty candidate lists for height, and its dedup keys once
+// nothing is held for it.
+func (r *daRetriever) prune(height uint64) {
+	if len(r.pendingHeaders[height]) == 0 {
+		delete(r.pendingHeaders, height)
+	}
+	if len(r.pendingData[height]) == 0 {
+		delete(r.pendingData, height)
+	}
+	if len(r.pendingHeaders[height]) == 0 && len(r.pendingData[height]) == 0 {
+		delete(r.heldKeys, height)
+	}
 }
 
 // settleSyncedHeights resolves candidates for heights the node already holds.
 // The stored block is the reference: only the blobs that carry it are marked
-// DA included, everything else at that height is dropped. A complete block is
-// still returned as an event, which the syncer skips as already processed.
+// DA included, everything else at that height is dropped. Its header or data
+// is kept until the other half lands, so the block completes as an event,
+// which the syncer skips as already processed, at the DA height of its second
+// half.
 func (r *daRetriever) settleSyncedHeights(ctx context.Context) []common.DAHeightEvent {
 	if r.syncedHeader == nil {
 		return nil
@@ -297,30 +343,38 @@ func (r *daRetriever) settleSyncedHeights(ctx context.Context) []common.DAHeight
 		if !synced {
 			return
 		}
-		if stored != nil {
-			for _, candidate := range r.pendingData[height] {
-				if bytes.Equal(candidate.signer, stored.ProposerAddress) && types.Validate(stored, candidate.data) == nil {
-					r.markDataDAIncluded(candidate)
-				}
-			}
-			for _, candidate := range r.pendingHeaders[height] {
-				if !sameSignedHeader(candidate.header, stored) {
-					continue
-				}
-				r.markHeaderDAIncluded(candidate)
-				if data, ok := r.dataFor(ctx, candidate.header); ok {
-					events = append(events, common.DAHeightEvent{
-						Header:   candidate.header,
-						Data:     data.data,
-						DaHeight: max(candidate.daHeight, data.daHeight),
-						Source:   common.SourceDA,
-					})
-				}
+		defer r.prune(height)
+
+		var data, headers = r.pendingData[height], r.pendingHeaders[height]
+		r.pendingData[height], r.pendingHeaders[height] = nil, nil
+		if stored == nil {
+			return
+		}
+		for _, candidate := range data {
+			if bytes.Equal(candidate.signer, stored.ProposerAddress) && types.Validate(stored, candidate.data) == nil {
+				r.markDataDAIncluded(candidate)
+				r.pendingData[height] = []pendingData{candidate}
 				break
 			}
 		}
-		delete(r.pendingHeaders, height)
-		delete(r.pendingData, height)
+		for _, candidate := range headers {
+			if !sameSignedHeader(candidate.header, stored) {
+				continue
+			}
+			r.markHeaderDAIncluded(candidate)
+			if data, ok := r.dataFor(ctx, candidate.header); ok {
+				events = append(events, common.DAHeightEvent{
+					Header:   candidate.header,
+					Data:     data.data,
+					DaHeight: max(candidate.daHeight, data.daHeight),
+					Source:   common.SourceDA,
+				})
+				r.pendingData[height] = nil
+			} else {
+				r.pendingHeaders[height] = []pendingHeader{candidate}
+			}
+			break
+		}
 	}
 
 	for height := range r.pendingHeaders {
@@ -378,11 +432,8 @@ func (r *daRetriever) matchPending(ctx context.Context) []common.DAHeightEvent {
 				Source:   common.SourceDA,
 			})
 
-			if len(candidates) == 1 {
-				delete(r.pendingHeaders, height)
-			} else {
-				r.pendingHeaders[height] = append(candidates[:i:i], candidates[i+1:]...)
-			}
+			r.pendingHeaders[height] = append(candidates[:i:i], candidates[i+1:]...)
+			r.prune(height)
 			break
 		}
 	}
@@ -499,6 +550,7 @@ func (r *daRetriever) removePendingData(height uint64) {
 	defer r.mu.Unlock()
 
 	delete(r.pendingData, height)
+	r.prune(height)
 }
 
 // tryDecodeHeader attempts to decode a blob as a header. The second result
