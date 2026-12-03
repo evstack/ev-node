@@ -397,11 +397,11 @@ func TestDARetriever_ProcessBlobs_SyncedHeightMarksOnlyStoredBlock(t *testing.T)
 // resignHeader reposts a real header under another key: same header hash and
 // header signature, different signer. It returns the copy as a legacy blob and
 // wrapped in an envelope that key signed.
-func resignHeader(t *testing.T, real *types.SignedHeader, pub crypto.PubKey, signer signerpkg.Signer) [][]byte {
+func resignHeader(t *testing.T, orig *types.SignedHeader, pub crypto.PubKey, signer signerpkg.Signer) [][]byte {
 	t.Helper()
 	addr, err := signer.GetAddress()
 	require.NoError(t, err)
-	copied := &types.SignedHeader{Header: real.Header, Signature: real.Signature, Signer: types.Signer{PubKey: pub, Address: addr}}
+	copied := &types.SignedHeader{Header: orig.Header, Signature: orig.Signature, Signer: types.Signer{PubKey: pub, Address: addr}}
 	payload, err := copied.MarshalBinary()
 	require.NoError(t, err)
 	envelopeSig, err := signer.Sign(t.Context(), payload)
@@ -487,7 +487,7 @@ func TestDARetriever_ProcessBlobs_RequiresDataSignedByProposer(t *testing.T) {
 
 	events := r.processBlobs(context.Background(), [][]byte{dataBin}, 11)
 	require.Len(t, events, 1)
-	require.Equal(t, data.Data.Hash(), events[0].Data.Hash())
+	require.Equal(t, data.Hash(), events[0].Data.Hash())
 }
 
 func TestDARetriever_ProcessBlobs_KeepsCandidatesWhenSyncedHeaderLoadFails(t *testing.T) {
@@ -595,12 +595,13 @@ func TestDARetriever_ProcessBlobs_RejectsUnexpectedProposerBeforePendingHeader(t
 	require.Equal(t, correctHeader.Hash().String(), events[0].Header.Hash().String())
 }
 
-func TestDARetriever_ProcessBlobs_HoldsRotatedProposerHeaderUntilRotationIsApplied(t *testing.T) {
+func TestDARetriever_RetrieveFromDA_ReleasesRotatedProposerBlockAtEmptyHeight(t *testing.T) {
 	oldAddr, _, _ := buildSyncTestSigner(t)
 	newAddr, newPub, newSigner := buildSyncTestSigner(t)
 	gen := genesis.Genesis{ChainID: "tchain", InitialHeight: 1, StartTime: time.Now().Add(-time.Second), ProposerAddress: oldAddr}
 
-	r := newTestDARetriever(t, nil, config.DefaultConfig(), gen)
+	client := mocks.NewMockClient(t)
+	r := newTestDARetriever(t, client, config.DefaultConfig(), gen)
 	rotated := false
 	r.setExpectedProposerProvider(func(uint64) ([]byte, bool) {
 		if rotated {
@@ -612,15 +613,65 @@ func TestDARetriever_ProcessBlobs_HoldsRotatedProposerHeaderUntilRotationIsAppli
 	dataBin, data := makeSignedDataBytes(t, gen.ChainID, 5, newAddr, newPub, newSigner, 1)
 	hdrBin, hdr := makeSignedHeaderBytes(t, gen.ChainID, 5, newAddr, newPub, newSigner, nil, &data.Data, nil)
 
-	require.Empty(t, r.processBlobs(context.Background(), [][]byte{hdrBin, dataBin}, 100))
+	require.Empty(t, r.processBlobs(context.Background(), [][]byte{hdrBin}, 100))
+	require.Empty(t, r.processBlobs(context.Background(), [][]byte{dataBin}, 102))
 	_, included := r.cache.GetHeaderDAIncludedByHash(hdr.Hash().String())
 	require.False(t, included)
 
 	rotated = true
-	events := r.processBlobs(context.Background(), nil, 101)
+	notFound := datypes.ResultRetrieve{BaseResult: datypes.BaseResult{Code: datypes.StatusNotFound}}
+	client.On("RetrieveBlobs", mock.Anything, uint64(125), mock.Anything).Return(notFound).Twice()
+
+	events, err := r.RetrieveFromDA(context.Background(), 125)
+	require.NoError(t, err)
 	require.Len(t, events, 1)
 	require.Equal(t, hdr.Hash().String(), events[0].Header.Hash().String())
 	require.Equal(t, data.Data.DACommitment().String(), events[0].Data.DACommitment().String())
+	require.Equal(t, uint64(102), events[0].DaHeight, "the block is complete at the DA height its data was posted, not where it was released")
+}
+
+func TestDARetriever_ProcessBlobs_DropsHeaderWithMismatchedSignerAddress(t *testing.T) {
+	addr, pub, signer := buildSyncTestSigner(t)
+	otherAddr, _, _ := buildSyncTestSigner(t)
+	gen := genesis.Genesis{ChainID: "tchain", InitialHeight: 1, StartTime: time.Now().Add(-time.Second), ProposerAddress: addr}
+	r := newTestDARetriever(t, nil, config.DefaultConfig(), gen)
+
+	dataBin, data := makeSignedDataBytes(t, gen.ChainID, 5, addr, pub, signer, 2)
+	hdrBin, hdr := makeSignedHeaderBytes(t, gen.ChainID, 5, addr, pub, signer, nil, &data.Data, nil)
+	altered := *hdr
+	altered.Signer = types.Signer{PubKey: pub, Address: otherAddr}
+	alteredBin, err := altered.MarshalBinary()
+	require.NoError(t, err)
+
+	require.Empty(t, r.processBlobs(context.Background(), [][]byte{alteredBin, dataBin}, 10))
+	events := r.processBlobs(context.Background(), [][]byte{hdrBin}, 11)
+	require.Len(t, events, 1)
+	require.Equal(t, hdr.Hash().String(), events[0].Header.Hash().String())
+}
+
+func TestDARetriever_ProcessBlobs_SyncedHeightRejectsDataFromOtherSigner(t *testing.T) {
+	addr, pub, signer := buildSyncTestSigner(t)
+	_, otherPub, otherSigner := buildSyncTestSigner(t)
+	gen := genesis.Genesis{ChainID: "tchain", InitialHeight: 1, StartTime: time.Now().Add(-time.Second), ProposerAddress: addr}
+	r := newTestDARetriever(t, nil, config.DefaultConfig(), gen)
+
+	_, data := makeSignedDataBytes(t, gen.ChainID, 5, addr, pub, signer, 2)
+	_, hdr := makeSignedHeaderBytes(t, gen.ChainID, 5, addr, pub, signer, nil, &data.Data, nil)
+	r.setSyncedHeaderProvider(func(height uint64) (*types.SignedHeader, bool, error) { return hdr, height <= 5, nil })
+
+	// Same txs, so it matches the stored header's DA commitment, but signed by
+	// another key with a forged LastDataHash.
+	forged := types.Data{Metadata: &types.Metadata{ChainID: gen.ChainID, Height: 5, Time: data.Metadata.Time, LastDataHash: types.Hash("forged")}, Txs: data.Txs}
+	payload, err := forged.MarshalBinary()
+	require.NoError(t, err)
+	sig, err := otherSigner.Sign(t.Context(), payload)
+	require.NoError(t, err)
+	forgedBin, err := (&types.SignedData{Data: forged, Signature: sig, Signer: types.Signer{PubKey: otherPub}}).MarshalBinary()
+	require.NoError(t, err)
+
+	r.processBlobs(context.Background(), [][]byte{forgedBin}, 10)
+	_, included := r.cache.GetDataDAIncludedByHeight(5)
+	require.False(t, included)
 }
 
 func TestDARetriever_ProcessBlobs_ReplacesFutureHeaderOnceExpectedProposerIsKnown(t *testing.T) {

@@ -113,6 +113,13 @@ func (r *daRetriever) setSignatureProvider(provider types.SyncNodeSignatureBytes
 func (r *daRetriever) RetrieveFromDA(ctx context.Context, daHeight uint64) ([]common.DAHeightEvent, error) {
 	r.logger.Debug().Uint64("da_height", daHeight).Msg("retrieving from DA")
 	blobsResp, err := r.fetchBlobs(ctx, daHeight)
+	if errors.Is(err, datypes.ErrBlobNotFound) {
+		// Held candidates may have become valid since the last blob arrived,
+		// e.g. after a proposer rotation was applied.
+		if events := r.processBlobs(ctx, nil, daHeight); len(events) > 0 {
+			return events, nil
+		}
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -225,8 +232,8 @@ func (r *daRetriever) processBlobs(ctx context.Context, blobs [][]byte, daHeight
 		}
 	}
 
-	events := r.settleSyncedHeights(ctx, daHeight)
-	events = append(events, r.matchPending(ctx, daHeight)...)
+	events := r.settleSyncedHeights(ctx)
+	events = append(events, r.matchPending(ctx)...)
 
 	if len(events) > 0 {
 		startHeight := events[0].Header.Height()
@@ -270,7 +277,7 @@ func (r *daRetriever) addPendingData(candidate pendingData) {
 // The stored block is the reference: only the blobs that carry it are marked
 // DA included, everything else at that height is dropped. A complete block is
 // still returned as an event, which the syncer skips as already processed.
-func (r *daRetriever) settleSyncedHeights(ctx context.Context, daHeight uint64) []common.DAHeightEvent {
+func (r *daRetriever) settleSyncedHeights(ctx context.Context) []common.DAHeightEvent {
 	if r.syncedHeader == nil {
 		return nil
 	}
@@ -288,7 +295,7 @@ func (r *daRetriever) settleSyncedHeights(ctx context.Context, daHeight uint64) 
 		}
 		if stored != nil {
 			for _, candidate := range r.pendingData[height] {
-				if types.Validate(stored, candidate.data) == nil {
+				if bytes.Equal(candidate.signer, stored.ProposerAddress) && types.Validate(stored, candidate.data) == nil {
 					r.markDataDAIncluded(candidate)
 				}
 			}
@@ -301,7 +308,7 @@ func (r *daRetriever) settleSyncedHeights(ctx context.Context, daHeight uint64) 
 					events = append(events, common.DAHeightEvent{
 						Header:   candidate.header,
 						Data:     data.data,
-						DaHeight: daHeight,
+						DaHeight: max(candidate.daHeight, data.daHeight),
 						Source:   common.SourceDA,
 					})
 				}
@@ -323,7 +330,7 @@ func (r *daRetriever) settleSyncedHeights(ctx context.Context, daHeight uint64) 
 
 // matchPending emits an event for every future height that has a header from
 // the expected proposer together with the data that header commits to.
-func (r *daRetriever) matchPending(ctx context.Context, daHeight uint64) []common.DAHeightEvent {
+func (r *daRetriever) matchPending(ctx context.Context) []common.DAHeightEvent {
 	events := make([]common.DAHeightEvent, 0, len(r.pendingHeaders))
 
 	for height, candidates := range r.pendingHeaders {
@@ -348,7 +355,7 @@ func (r *daRetriever) matchPending(ctx context.Context, daHeight uint64) []commo
 			}
 
 			// The envelope signature already proves the proposer signed this header.
-			if !candidate.envelope && !r.hasValidSignature(header, data.data) {
+			if !candidate.envelope && !r.hasValidSignature(header, data.data) { //nolint:contextcheck // validation API does not accept context
 				r.logger.Debug().Uint64("height", height).Msg("invalid header signature")
 				continue
 			}
@@ -361,7 +368,7 @@ func (r *daRetriever) matchPending(ctx context.Context, daHeight uint64) []commo
 			events = append(events, common.DAHeightEvent{
 				Header:   header,
 				Data:     data.data,
-				DaHeight: daHeight,
+				DaHeight: max(candidate.daHeight, data.daHeight),
 				Source:   common.SourceDA,
 			})
 
@@ -531,6 +538,13 @@ func (r *daRetriever) tryDecodeHeader(bz []byte) (*types.SignedHeader, bool) {
 
 	if err := header.Header.ValidateBasic(); err != nil {
 		r.logger.Debug().Err(err).Msg("invalid header structure")
+		return nil, false
+	}
+
+	// Otherwise a copy differing only in Signer.Address is deduplicated
+	// against the real header and then fails validation.
+	if header.Signer.PubKey != nil && !bytes.Equal(types.KeyAddress(header.Signer.PubKey), header.Signer.Address) {
+		r.logger.Debug().Msg("header signer address does not match its key")
 		return nil, false
 	}
 
