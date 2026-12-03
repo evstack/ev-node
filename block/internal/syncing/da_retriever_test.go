@@ -465,7 +465,7 @@ func TestDARetriever_ProcessBlobs_SyncedHeightRejectsDataWithWrongMetadata(t *te
 	require.False(t, included)
 }
 
-func TestDARetriever_ProcessBlobs_PrefersDataSignedByProposer(t *testing.T) {
+func TestDARetriever_ProcessBlobs_RequiresDataSignedByProposer(t *testing.T) {
 	addr, pub, signer := buildSyncTestSigner(t)
 	_, otherPub, otherSigner := buildSyncTestSigner(t)
 	gen := genesis.Genesis{ChainID: "tchain", InitialHeight: 1, StartTime: time.Now().Add(-time.Second), ProposerAddress: addr}
@@ -483,7 +483,9 @@ func TestDARetriever_ProcessBlobs_PrefersDataSignedByProposer(t *testing.T) {
 	forgedBin, err := (&types.SignedData{Data: forged, Signature: sig, Signer: types.Signer{PubKey: otherPub}}).MarshalBinary()
 	require.NoError(t, err)
 
-	events := r.processBlobs(context.Background(), [][]byte{forgedBin, dataBin, hdrBin}, 10)
+	require.Empty(t, r.processBlobs(context.Background(), [][]byte{forgedBin, hdrBin}, 10))
+
+	events := r.processBlobs(context.Background(), [][]byte{dataBin}, 11)
 	require.Len(t, events, 1)
 	require.Equal(t, data.Data.Hash(), events[0].Data.Hash())
 }

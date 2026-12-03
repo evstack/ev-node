@@ -377,24 +377,14 @@ func (r *daRetriever) matchPending(ctx context.Context, daHeight uint64) []commo
 	return events
 }
 
-// dataFor returns the pending data the header commits to. The commitment
-// does not cover all metadata, so a copy signed by the header's proposer wins
-// over one signed by anyone else.
+// dataFor returns the pending data the header commits to, signed by the
+// header's proposer. Neither the commitment nor types.Validate covers
+// LastDataHash, so a copy signed by anyone else could carry a forged one.
 func (r *daRetriever) dataFor(ctx context.Context, header *types.SignedHeader) (pendingData, bool) {
-	var match *pendingData
-	for i, candidate := range r.pendingData[header.Height()] {
-		if types.Validate(header, candidate.data) != nil {
-			continue
-		}
-		if bytes.Equal(candidate.signer, header.ProposerAddress) {
+	for _, candidate := range r.pendingData[header.Height()] {
+		if bytes.Equal(candidate.signer, header.ProposerAddress) && types.Validate(header, candidate.data) == nil {
 			return candidate, true
 		}
-		if match == nil {
-			match = &r.pendingData[header.Height()][i]
-		}
-	}
-	if match != nil {
-		return *match, true
 	}
 	if isEmptyDataExpected(header) {
 		return pendingData{data: createEmptyDataForHeader(ctx, header)}, true
