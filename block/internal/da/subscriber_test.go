@@ -385,3 +385,50 @@ func TestSubscriber_RunSubscription_SplitNamespacesNotInline(t *testing.T) {
 	assert.Equal(t, uint64(100), sub.LocalDAHeight())
 	assert.Equal(t, uint64(100), sub.HighestSeenDAHeight())
 }
+
+// An event at the starting height must wake catch-up even when it does not
+// increase highestSeenDAHeight and split namespaces prevent inline processing.
+func TestSubscriber_RunSubscription_SplitNamespacesAtStartHeightWakeCatchup(t *testing.T) {
+	ctx := t.Context()
+	mockHandler := new(MockSubscriberHandler)
+	mockClient := testmocks.NewMockClient(t)
+	sub := NewSubscriber(SubscriberConfig{
+		Client:      mockClient,
+		Logger:      zerolog.Nop(),
+		Handler:     mockHandler,
+		Namespaces:  [][]byte{[]byte("header"), []byte("data")},
+		StartHeight: 100,
+		DABlockTime: time.Hour,
+	})
+
+	// Startup catch-up stops before the starting height is available.
+	<-sub.catchupSignal
+	mockHandler.On("HandleCatchup", mock.Anything, uint64(100)).
+		Return(datypes.ErrHeightFromFuture).Once()
+	sub.runCatchup(ctx)
+	assert.Equal(t, uint64(100), sub.LocalDAHeight())
+
+	headerCh := make(chan datypes.SubscriptionEvent, 1)
+	dataCh := make(chan datypes.SubscriptionEvent)
+	mockClient.EXPECT().Subscribe(mock.Anything, []byte("header"), false).
+		Return((<-chan datypes.SubscriptionEvent)(headerCh), nil).Once()
+	mockClient.EXPECT().Subscribe(mock.Anything, []byte("data"), false).
+		Return((<-chan datypes.SubscriptionEvent)(dataCh), nil).Once()
+
+	ev := datypes.SubscriptionEvent{Height: 100, Blobs: [][]byte{[]byte("header")}}
+	mockHandler.On("HandleEvent", mock.Anything, ev, false).Return(nil).Once()
+	headerCh <- ev
+	close(headerCh)
+	close(dataCh)
+	assert.Error(t, sub.runSubscription(ctx))
+
+	select {
+	case <-sub.catchupSignal:
+	default:
+		t.Fatal("equal-height event did not wake catch-up")
+	}
+	mockHandler.On("HandleCatchup", mock.Anything, uint64(100)).Return(nil).Once()
+	sub.runCatchup(ctx)
+	mockHandler.AssertExpectations(t)
+	assert.Equal(t, uint64(101), sub.LocalDAHeight())
+}
