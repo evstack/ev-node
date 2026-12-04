@@ -1003,8 +1003,10 @@ func TestSubmitter_StopFlushesOwnPendingBlocks(t *testing.T) {
 	require.NoError(t, batch.SetHeight(uint64(len(producers))))
 	require.NoError(t, batch.Commit())
 
+	cfg := config.DefaultConfig()
+	cfg.Node.Aggregator = true
 	rec := &recordingDASubmitter{}
-	s := &Submitter{store: st, cache: cm, daSubmitter: rec, signer: ownSigner, logger: zerolog.Nop()}
+	s := &Submitter{store: st, cache: cm, config: cfg, daSubmitter: rec, signer: ownSigner, logger: zerolog.Nop()}
 	require.NoError(t, s.Stop())
 
 	assert.Equal(t, []uint64{2, 3, 5}, rec.headers)
@@ -1039,6 +1041,7 @@ func TestSubmitter_StopFlushesEveryBatch(t *testing.T) {
 	t.Cleanup(func() { blobsize.DefaultMaxBlobSize = maxBlob })
 
 	cfg := config.DefaultConfig()
+	cfg.Node.Aggregator = true
 	cfg.DA.Namespace = "ns-header"
 	cfg.DA.DataNamespace = "ns-data"
 	client := testmocks.NewMockClient(t)
@@ -1068,6 +1071,29 @@ func TestSubmitter_StopWithoutSignerDoesNotFlush(t *testing.T) {
 	assert.Empty(t, rec.dataHeight)
 }
 
+// A promotable node keeps its signer in sync mode, and its submitter is
+// stopped on every promotion. The leader's submission loop posts the same
+// blocks, so a flush there would only delay block production.
+func TestSubmitter_StopInSyncModeDoesNotFlush(t *testing.T) {
+	ctx := t.Context()
+	cm, st := newTestCacheAndStore(t)
+	addr, pub, sgn := createTestSigner(t)
+
+	batch, err := st.NewBatch(ctx)
+	require.NoError(t, err)
+	h, d := newHeaderAndData("test-chain", 1, true)
+	h.Signer = types.Signer{PubKey: pub, Address: addr}
+	require.NoError(t, batch.SaveBlockData(h, d, &types.Signature{}))
+	require.NoError(t, batch.SetHeight(1))
+	require.NoError(t, batch.Commit())
+
+	rec := &recordingDASubmitter{}
+	s := &Submitter{store: st, cache: cm, config: config.DefaultConfig(), daSubmitter: rec, signer: sgn, logger: zerolog.Nop()}
+	require.NoError(t, s.Stop())
+	assert.Empty(t, rec.headers)
+	assert.Empty(t, rec.dataHeight)
+}
+
 // Raft nodes share one key and the new leader resumes from the replicated
 // last submitted height, so a stepping-down leader must not post duplicates.
 func TestSubmitter_StopUnderRaftDoesNotFlush(t *testing.T) {
@@ -1084,6 +1110,7 @@ func TestSubmitter_StopUnderRaftDoesNotFlush(t *testing.T) {
 	require.NoError(t, batch.Commit())
 
 	cfg := config.DefaultConfig()
+	cfg.Node.Aggregator = true
 	cfg.Raft.Enable = true
 	rec := &recordingDASubmitter{}
 	s := &Submitter{store: st, cache: cm, config: cfg, daSubmitter: rec, signer: sgn, logger: zerolog.Nop()}

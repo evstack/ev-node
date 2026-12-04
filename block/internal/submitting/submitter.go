@@ -181,8 +181,10 @@ const flushTimeout = 10 * time.Second
 // The executor is stopped before the submitter, so no new blocks arrive.
 // Raft is skipped: its nodes share one key and the new leader resumes from
 // the replicated last submitted height, so a flush would only duplicate blobs.
+// A sync-mode submitter is skipped too: the next role's submission loop posts
+// the same blocks, and a flush would hold up promotion while DA is slow.
 func (s *Submitter) flushOwnPending() {
-	if s.signer == nil || s.daSubmitter == nil || s.config.Raft.Enable {
+	if s.signer == nil || s.daSubmitter == nil || s.config.Raft.Enable || !s.config.Node.Aggregator {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), flushTimeout)
@@ -205,6 +207,8 @@ func (s *Submitter) flushOwnPending() {
 		if err != nil {
 			s.logger.Warn().Err(err).Msg("failed to flush pending headers on stop")
 		}
+	} else {
+		s.logger.Warn().Msg("skipping header flush on stop: a submission is still in progress")
 	}
 
 	if s.dataSubmissionMtx.TryLock() {
@@ -224,6 +228,8 @@ func (s *Submitter) flushOwnPending() {
 		if err != nil {
 			s.logger.Warn().Err(err).Msg("failed to flush pending data on stop")
 		}
+	} else {
+		s.logger.Warn().Msg("skipping data flush on stop: a submission is still in progress")
 	}
 }
 
