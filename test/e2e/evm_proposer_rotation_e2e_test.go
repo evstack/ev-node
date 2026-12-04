@@ -9,6 +9,7 @@ import (
 	"math/big"
 	"os"
 	"path/filepath"
+	"strconv"
 	"syscall"
 	"testing"
 	"time"
@@ -41,7 +42,7 @@ func TestEvmFullNodeCanBecomeProposerAfterExecutionRotation(t *testing.T) {
 	fullNodeHome := filepath.Join(workDir, "fullnode")
 	sut := NewSystemUnderTest(t)
 
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
 	defer cancel()
 
 	dockerClient, networkID := tastoradocker.Setup(t)
@@ -117,6 +118,30 @@ func TestEvmFullNodeCanBecomeProposerAfterExecutionRotation(t *testing.T) {
 	sequencerProducedBlock, err := client.NewClient(env.Endpoints.GetRollkitRPCAddress()).GetBlockByHeight(ctx, sequencerProducedHeight)
 	require.NoError(t, err)
 	require.Equal(t, sequencerAddress, sequencerProducedBlock.Block.Header.Header.ProposerAddress)
+
+	// A node without P2P peers must catch up from DA alone across both
+	// rotations, accepting each proposer's blocks only once the rotation that
+	// installs it has been applied.
+	daOnlyReth := evmtest.SetupTestRethNode(t, dockerClient, networkID, withProposerControlGenesis(evmGenesis), withProposerControlImage(t))
+	daOnlyRethInfo, err := daOnlyReth.GetNetworkInfo(ctx)
+	require.NoError(t, err)
+	daOnlyEndpoints := *env.Endpoints
+	daOnlyEndpoints.FullNodeEthPort = daOnlyRethInfo.External.Ports.RPC
+	daOnlyEndpoints.FullNodeEnginePort = daOnlyRethInfo.External.Ports.Engine
+	daOnlyEndpoints.FullNodeRPCPort = strconv.Itoa(mustGetAvailablePort(t))
+	daOnlyEndpoints.FullNodeP2PPort = strconv.Itoa(mustGetAvailablePort(t))
+	setupFullNode(t, sut, filepath.Join(workDir, "daonly"), sequencerHome, daOnlyReth.JWTSecretHex(), env.GenesisHash, "", &daOnlyEndpoints)
+
+	daOnlyRPC := daOnlyEndpoints.GetFullNodeRPCAddress()
+	waitForEvNodeHeightAbove(t, ctx, daOnlyRPC, sequencerProducedHeight, 90*time.Second)
+	for _, h := range []uint64{fullNodeProducedHeight, sequencerProducedHeight} {
+		want, err := client.NewClient(env.Endpoints.GetRollkitRPCAddress()).GetBlockByHeight(ctx, h)
+		require.NoError(t, err)
+		got, err := client.NewClient(daOnlyRPC).GetBlockByHeight(ctx, h)
+		require.NoError(t, err)
+		require.Equal(t, want.Block.Header.Header.ProposerAddress, got.Block.Header.Header.ProposerAddress, "height %d", h)
+		require.Equal(t, want.Block.Header.Signature, got.Block.Header.Signature, "height %d", h)
+	}
 }
 
 func initNodeWithSigner(t *testing.T, sut *SystemUnderTest, home string) string {

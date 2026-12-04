@@ -33,6 +33,10 @@ type pendingBase[T any] struct {
 	pendingCache *lru.Cache[uint64, T]
 
 	mu sync.Mutex // Protects getPending logic
+
+	// setMu orders cursor updates with their writes to the store, so a
+	// delayed caller cannot persist a lower height over a higher one.
+	setMu sync.Mutex
 }
 
 // newPendingBase constructs a new pendingBase for a given type.
@@ -125,8 +129,10 @@ func (pb *pendingBase[T]) getLastSubmittedHeight() uint64 {
 }
 
 func (pb *pendingBase[T]) setLastSubmittedHeight(ctx context.Context, newLastSubmittedHeight uint64) {
-	lsh := pb.lastHeight.Load()
-	if newLastSubmittedHeight > lsh && pb.lastHeight.CompareAndSwap(lsh, newLastSubmittedHeight) {
+	pb.setMu.Lock()
+	defer pb.setMu.Unlock()
+	if newLastSubmittedHeight > pb.lastHeight.Load() {
+		pb.lastHeight.Store(newLastSubmittedHeight)
 		bz := make([]byte, 8)
 		binary.LittleEndian.PutUint64(bz, newLastSubmittedHeight)
 		err := pb.store.SetMetadata(ctx, pb.metaKey, bz)

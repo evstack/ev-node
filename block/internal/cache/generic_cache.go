@@ -87,6 +87,20 @@ func (c *Cache) getDAIncludedByHeight(blockHeight uint64) (uint64, bool) {
 	return v, exists
 }
 
+// getDAIncludedByHeightAndHash is getDAIncludedByHeight for the block whose
+// hash is known. A placeholder restored from the store is accepted, since its
+// hash is unknown until the entry is set again.
+func (c *Cache) getDAIncludedByHeightAndHash(blockHeight uint64, hash string) (uint64, bool) {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	stored, ok := c.hashByHeight[blockHeight]
+	if !ok || (stored != hash && stored != HeightPlaceholderKey(c.storeKeyPrefix, blockHeight)) {
+		return 0, false
+	}
+	v, exists := c.daIncluded[stored]
+	return v, exists
+}
+
 // setDAIncluded records DA inclusion in memory.
 // If a previous entry already exists at blockHeight (e.g. a placeholder from
 // RestoreFromStore), it is evicted from daIncluded to avoid orphan leaks.
