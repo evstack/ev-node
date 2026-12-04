@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -63,10 +64,10 @@ type Subscriber struct {
 	// namespaces to subscribe on. When multiple, they are merged.
 	namespaces [][]byte
 
-	// inline is whether an event can be processed as its height's only
-	// notification. With distinct namespaces each event carries one
-	// namespace's blobs, so heights are left to catch-up, which reads them all.
-	inline bool
+	// singleNamespace is false when header and data use separate namespaces:
+	// each event then carries one namespace's blobs, so heights are left to
+	// catch-up, which reads them all.
+	singleNamespace bool
 
 	// localDAHeight is only written by catchupLoop (via CAS) and read by
 	// followLoop to determine whether inline processing is possible.
@@ -102,18 +103,18 @@ type Subscriber struct {
 
 // NewSubscriber creates a new Subscriber.
 func NewSubscriber(cfg SubscriberConfig) *Subscriber {
+	singleNamespace := !slices.ContainsFunc(cfg.Namespaces, func(ns []byte) bool {
+		return !bytes.Equal(ns, cfg.Namespaces[0])
+	})
 	s := &Subscriber{
 		client:              cfg.Client,
 		logger:              cfg.Logger,
 		handler:             cfg.Handler,
 		namespaces:          cfg.Namespaces,
-		inline:              true,
+		singleNamespace:     singleNamespace,
 		catchupSignal:       make(chan struct{}, 1),
 		daBlockTime:         cfg.DABlockTime,
 		fetchBlockTimestamp: cfg.FetchBlockTimestamp,
-	}
-	for _, ns := range s.namespaces {
-		s.inline = s.inline && bytes.Equal(ns, s.namespaces[0])
 	}
 	s.localDAHeight.Store(cfg.StartHeight)
 	s.highestSeenDAHeight.Store(cfg.StartHeight)
@@ -322,7 +323,7 @@ func (s *Subscriber) runSubscription(ctx context.Context) error {
 			s.updateHighest(ev.Height)
 
 			local := s.localDAHeight.Load()
-			isInline := s.inline && ev.Height == local && s.localDAHeight.CompareAndSwap(local, local+1)
+			isInline := s.singleNamespace && ev.Height == local && s.localDAHeight.CompareAndSwap(local, local+1)
 
 			err = s.handler.HandleEvent(subCtx, ev, isInline)
 			if isInline {
