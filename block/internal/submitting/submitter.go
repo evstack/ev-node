@@ -189,12 +189,18 @@ func (s *Submitter) flushOwnPending() {
 	defer cancel()
 
 	if s.headerSubmissionMtx.TryLock() {
-		headers, marshalled, err := s.cache.GetPendingHeaders(ctx)
-		if err == nil {
-			if headers, marshalled = s.ownPendingHeaders(ctx, headers, marshalled); len(headers) > 0 {
-				err = s.daSubmitter.SubmitHeaders(ctx, headers, marshalled, s.cache, s.signer)
+		err := drainOwnPending(func() (bool, error) {
+			headers, marshalled, err := s.cache.GetPendingHeaders(ctx)
+			if err != nil {
+				return false, err
 			}
-		}
+			if headers, marshalled = s.ownPendingHeaders(ctx, headers, marshalled); len(headers) == 0 {
+				return false, nil
+			}
+			before := s.cache.GetLastSubmittedHeaderHeight()
+			err = s.daSubmitter.SubmitHeaders(ctx, headers, marshalled, s.cache, s.signer)
+			return s.cache.GetLastSubmittedHeaderHeight() > before, err
+		})
 		s.headerSubmissionMtx.Unlock()
 		if err != nil {
 			s.logger.Warn().Err(err).Msg("failed to flush pending headers on stop")
@@ -202,15 +208,31 @@ func (s *Submitter) flushOwnPending() {
 	}
 
 	if s.dataSubmissionMtx.TryLock() {
-		data, marshalled, err := s.cache.GetPendingData(ctx)
-		if err == nil {
-			if data, marshalled = s.ownPendingData(ctx, data, marshalled); len(data) > 0 {
-				err = s.daSubmitter.SubmitData(ctx, data, marshalled, s.cache, s.signer)
+		err := drainOwnPending(func() (bool, error) {
+			data, marshalled, err := s.cache.GetPendingData(ctx)
+			if err != nil {
+				return false, err
 			}
-		}
+			if data, marshalled = s.ownPendingData(ctx, data, marshalled); len(data) == 0 {
+				return false, nil
+			}
+			before := s.cache.GetLastSubmittedDataHeight()
+			err = s.daSubmitter.SubmitData(ctx, data, marshalled, s.cache, s.signer)
+			return s.cache.GetLastSubmittedDataHeight() > before, err
+		})
 		s.dataSubmissionMtx.Unlock()
 		if err != nil {
 			s.logger.Warn().Err(err).Msg("failed to flush pending data on stop")
+		}
+	}
+}
+
+// drainOwnPending repeats submitNext while it makes progress, since each DA
+// submission posts at most one size-limited batch.
+func drainOwnPending(submitNext func() (progressed bool, err error)) error {
+	for {
+		if progressed, err := submitNext(); err != nil || !progressed {
+			return err
 		}
 	}
 }

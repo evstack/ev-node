@@ -109,10 +109,17 @@ func newFullNode(
 		nodeConfig.Node.Aggregator = true
 		return newAggregatorMode(nodeConfig, signer, genesis, exec, sequencer, daClient, logger, evstore, blockMetrics, nodeOpts, raftNode, p2pClient)
 	}
+	// A promotable node keeps its signer while following, to post blocks it
+	// produced before a rotation demoted it. Raft nodes share one key, so a
+	// follower posting would duplicate the leader's blobs.
+	followerSigner := signer
+	if !nodeConfig.Node.Promotable || nodeConfig.Raft.Enable {
+		followerSigner = nil
+	}
 	followerFactory := func() (raftpkg.Runnable, error) {
 		logger.Info().Msg("Starting syncing node")
 		nodeConfig.Node.Aggregator = false
-		return newSyncMode(nodeConfig, genesis, exec, daClient, logger, evstore, blockMetrics, nodeOpts, raftNode, p2pClient)
+		return newSyncMode(nodeConfig, genesis, exec, daClient, logger, evstore, blockMetrics, nodeOpts, raftNode, p2pClient, followerSigner)
 	}
 
 	// Initialize raft node if enabled (for both aggregator and sync nodes)

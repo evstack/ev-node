@@ -21,7 +21,9 @@ import (
 
 	"github.com/evstack/ev-node/block/internal/cache"
 	"github.com/evstack/ev-node/block/internal/common"
+	"github.com/evstack/ev-node/pkg/blobsize"
 	"github.com/evstack/ev-node/pkg/config"
+	datypes "github.com/evstack/ev-node/pkg/da/types"
 	"github.com/evstack/ev-node/pkg/genesis"
 	"github.com/evstack/ev-node/pkg/rpc/server"
 	"github.com/evstack/ev-node/pkg/signer"
@@ -1004,6 +1006,53 @@ func TestSubmitter_StopFlushesOwnPendingBlocks(t *testing.T) {
 
 	assert.Equal(t, []uint64{2, 3}, rec.headers)
 	assert.Equal(t, []uint64{2, 3}, rec.dataHeight)
+}
+
+// Each DA submission posts at most one size-limited batch, so the flush on
+// stop has to keep submitting until all of this node's blocks are posted.
+func TestSubmitter_StopFlushesEveryBatch(t *testing.T) {
+	ctx := t.Context()
+	cm, st := newTestCacheAndStore(t)
+	addr, pub, sgn := createTestSigner(t)
+
+	const n = 16
+	batch, err := st.NewBatch(ctx)
+	require.NoError(t, err)
+	for i := range uint64(n) {
+		h, d := newHeaderAndData("test-chain", i+1, true)
+		h.ProposerAddress = addr
+		h.Signer = types.Signer{PubKey: pub, Address: addr}
+		d.Txs = types.Txs{make([]byte, 1024)}
+		require.NoError(t, batch.SaveBlockData(h, d, &types.Signature{}))
+	}
+	require.NoError(t, batch.SetHeight(n))
+	require.NoError(t, batch.Commit())
+
+	// Room for one signed data blob, or a few headers, per batch.
+	_, marshalled, err := cm.GetPendingData(ctx)
+	require.NoError(t, err)
+	maxBlob := blobsize.DefaultMaxBlobSize
+	blobsize.DefaultMaxBlobSize = uint64(len(marshalled[0])) * 3 / 2
+	t.Cleanup(func() { blobsize.DefaultMaxBlobSize = maxBlob })
+
+	cfg := config.DefaultConfig()
+	cfg.DA.Namespace = "ns-header"
+	cfg.DA.DataNamespace = "ns-data"
+	client := testmocks.NewMockClient(t)
+	client.On("GetHeaderNamespace").Return([]byte("ns-header")).Maybe()
+	client.On("GetDataNamespace").Return([]byte("ns-data")).Maybe()
+	client.On("Submit", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).
+		Return(func(_ context.Context, blobs [][]byte, _ float64, _ []byte, _ []byte) datypes.ResultSubmit {
+			return datypes.ResultSubmit{BaseResult: datypes.BaseResult{Code: datypes.StatusSuccess, SubmittedCount: uint64(len(blobs)), Height: 1}}
+		})
+	gen := genesis.Genesis{ChainID: "test-chain", InitialHeight: 1, ProposerAddress: addr}
+	daSub := NewDASubmitter(client, cfg, gen, common.DefaultBlockOptions(), common.NopMetrics(), zerolog.Nop(), noopDAHintAppender{}, noopDAHintAppender{})
+
+	s := &Submitter{store: st, cache: cm, config: cfg, daSubmitter: daSub, signer: sgn, logger: zerolog.Nop()}
+	require.NoError(t, s.Stop())
+
+	assert.Equal(t, uint64(n), cm.GetLastSubmittedHeaderHeight())
+	assert.Equal(t, uint64(n), cm.GetLastSubmittedDataHeight())
 }
 
 // Sync nodes have no signer and must not try to submit on stop.

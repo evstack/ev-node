@@ -58,6 +58,7 @@ func newSyncMode(
 	nodeOpts NodeOptions,
 	raftNode *raft.Node,
 	p2pClient *p2p.Client,
+	signer signer.Signer,
 ) (*failoverState, error) {
 	blockComponentsFn := func(headerSyncService *evsync.HeaderSyncService, dataSyncService *evsync.DataSyncService) (*block.Components, error) {
 		return block.NewSyncComponents(
@@ -74,6 +75,7 @@ func newSyncMode(
 			blockMetrics,
 			nodeOpts.BlockOptions,
 			raftNode,
+			signer,
 		)
 	}
 	return setupFailoverState(nodeConfig, genesis, logger, rktStore, blockComponentsFn, raftNode, p2pClient, false)
