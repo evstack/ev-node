@@ -342,8 +342,8 @@ func (s *Subscriber) runSubscription(ctx context.Context) error {
 					s.logger.Debug().Err(err).Uint64("da_height", ev.Height).
 						Msg("inline processing skipped/failed, rolling back")
 				}
-			} else if ev.Height >= local {
-				// Equal-height events do not wake catch-up through updateHighest.
+			} else {
+				// The cursor may include an in-flight catch-up claim that later rolls back.
 				s.signalCatchup()
 			}
 
