@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796388009756,
+  "lastUpdate": 1796388012090,
   "repoUrl": "https://github.com/evstack/ev-node",
   "entries": {
     "EVM Contract Roundtrip": [
@@ -482,6 +482,102 @@ window.BENCHMARK_DATA = {
             "value": 55,
             "unit": "allocs/op",
             "extra": "47708 times\n4 procs"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "damiannolan@gmail.com",
+            "name": "Damian Nolan",
+            "username": "damiannolan"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "12e3e81b0e615f9d076c73be2197766dc5731588",
+          "message": "fix(submitting): post only blocks this node signed after a proposer rotation (#3528)\n\n* fix(submitting): post only blocks this node signed after a proposer rotation\n\nAfter an execution-driven proposer rotation the new proposer's pending\nqueue starts with blocks the old proposer signed. signAndCacheEnvelope\nrefuses to envelope another key's header, so the batch was retried\nforever and nothing new reached DA. DA-only nodes stalled at the\nrotation height.\n\n- Skip leading blocks signed by another key and submit only the run of\n  this node's own blocks.\n- Move the last-submitted cursors up to the DA-included height, so\n  blocks already on DA are not resubmitted.\n- Flush this node's own pending blocks when the submitter stops, bounded\n  to 10s and skipped under raft. A demoted proposer otherwise leaves the\n  rotation block unposted.\n\nThe proposer rotation e2e test now also runs a DA-only full node and\nchecks it follows the new proposer.\n\n* fix(submitting): keep posting own blocks after a proposer is demoted\n\n- The flush on stop submitted one batch of headers and one of data, but\n  each DA submission posts at most one size-limited batch. It now repeats\n  until this node's pending blocks are posted, a submission fails, or the\n  deadline expires.\n- A demoted proposer ran as a sync node without a signer, so blocks the\n  flush did not post were never retried. Promotable nodes without raft now\n  keep their signer when following, and the submission loop keeps posting\n  their own blocks after demotion and across restarts. Raft followers stay\n  without one: they share the leader's key.\n\n* test(submitting): cover the stop flush across runs split by another proposer's blocks\n\n* fix(submitting): flush on stop only for aggregators\n\n- A promotable node keeps its signer in sync mode, so stopping its sync\n  components ran the flush too. That stop is on the promotion path: every\n  start of a promotable proposer and every promotion waited for it, up to\n  10s while DA is slow. The next role's submission loop posts the same\n  blocks, so only an aggregator's submitter flushes now.\n- Log when the flush is skipped because a submission is still running.\n- Order last-submitted cursor updates with their store writes, so a\n  delayed caller cannot persist a lower height over a higher one.",
+          "timestamp": "2026-12-04T12:05:23Z",
+          "tree_id": "f35f2295413f784dceb4d088fc723d49972ce446",
+          "url": "https://github.com/evstack/ev-node/commit/12e3e81b0e615f9d076c73be2197766dc5731588"
+        },
+        "date": 1796388011613,
+        "tool": "go",
+        "benches": [
+          {
+            "name": "BenchmarkProduceBlock/empty_batch",
+            "value": 37165,
+            "unit": "ns/op\t    4889 B/op\t      51 allocs/op",
+            "extra": "31694 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkProduceBlock/empty_batch - ns/op",
+            "value": 37165,
+            "unit": "ns/op",
+            "extra": "31694 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkProduceBlock/empty_batch - B/op",
+            "value": 4889,
+            "unit": "B/op",
+            "extra": "31694 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkProduceBlock/empty_batch - allocs/op",
+            "value": 51,
+            "unit": "allocs/op",
+            "extra": "31694 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkProduceBlock/single_tx",
+            "value": 37548,
+            "unit": "ns/op\t    5071 B/op\t      55 allocs/op",
+            "extra": "32132 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkProduceBlock/single_tx - ns/op",
+            "value": 37548,
+            "unit": "ns/op",
+            "extra": "32132 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkProduceBlock/single_tx - B/op",
+            "value": 5071,
+            "unit": "B/op",
+            "extra": "32132 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkProduceBlock/single_tx - allocs/op",
+            "value": 55,
+            "unit": "allocs/op",
+            "extra": "32132 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkProduceBlock/100_txs",
+            "value": 43861,
+            "unit": "ns/op\t   10387 B/op\t      55 allocs/op",
+            "extra": "27039 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkProduceBlock/100_txs - ns/op",
+            "value": 43861,
+            "unit": "ns/op",
+            "extra": "27039 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkProduceBlock/100_txs - B/op",
+            "value": 10387,
+            "unit": "B/op",
+            "extra": "27039 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkProduceBlock/100_txs - allocs/op",
+            "value": 55,
+            "unit": "allocs/op",
+            "extra": "27039 times\n4 procs"
           }
         ]
       }
