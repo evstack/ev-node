@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796380381418,
+  "lastUpdate": 1796380384310,
   "repoUrl": "https://github.com/evstack/ev-node",
   "entries": {
     "EVM Contract Roundtrip": [
@@ -338,6 +338,102 @@ window.BENCHMARK_DATA = {
             "value": 55,
             "unit": "allocs/op",
             "extra": "38121 times\n4 procs"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "damiannolan@gmail.com",
+            "name": "Damian Nolan",
+            "username": "damiannolan"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "4641cdc0e58ac8d0f0649612237672f39e535ac8",
+          "message": "fix(syncing): authenticate DA blobs before acting on them (#3525)\n\n* fix(syncing): authenticate DA blobs before acting on them\n\nThe DA retriever marked every decoded blob as DA included and let the\nfirst header or data blob for a height take that height's slot, before\nchecking who signed it. Blobs from any key could stall DA sync or mark a\nheight as DA included.\n\nDecoded blobs are now candidates only. For heights the node already\nholds, only blobs matching the stored block are marked. For future\nheights, a header is emitted once it is signed by the expected proposer\nand has the data it commits to, and DA inclusion is marked at that point.\n\n* test(e2e): cover DA blobs posted by a non-sequencer key\n\n* test: rename DA outsider tests to unexpected-signer naming\n\nRenames the e2e file to da_blob_sync_e2e_test.go and the tests and helpers\ncovering DA blobs signed by a key other than the expected proposer. No\nbehaviour change.\n\n* fix(syncing): require DA data to be signed by the header's proposer\n\ndataFor fell back to data signed by any key when the proposer's copy had\nnot arrived. types.Validate and the DA commitment do not cover\nLastDataHash, so a copy of a block's transactions re-signed with a forged\nLastDataHash could be stored by a DA-only node. Its stored data hash then\ndiverges from the canonical one, breaking P2P data sync at the next height.\n\nOnly accept data signed by the header's proposer. Headers already have to\ncome from that key, so this adds no new constraint on honest submitters.\n\n* refactor(syncing): drop unused genesis parameter from assertValidSignedData\n\nThe proposer is checked against the signer key when data is matched to a\nheader, not here, so the parameter only suggested a check that is not made.\n\n* test(syncing): cover a rotated proposer's header arriving before the rotation\n\nA DA-only node catching up can see the new proposer's header while it still\npredicts the old one. The header must be held as a candidate and emitted\nonce the rotation is applied, not dropped.\n\n* fix(syncing): address review findings on held DA candidates\n\n- Events carry the DA height the block was posted at, not the height it\n  was released at. A block held for a rotation was otherwise checked for\n  forced inclusion against the wrong DA height.\n- Held candidates are re-matched at DA heights with no blobs, so a\n  rotated proposer's block is released on an idle chain.\n- Heights the node already holds only mark data DA included when it is\n  signed by the stored block's proposer.\n- Headers whose Signer.Address does not match their key are dropped on\n  decode, so they cannot be deduplicated against the real header.\n- Fix lint findings in the retriever and its tests.\n\n* fix(syncing): address CodeRabbit review on DA candidate handling\n\n- An inline subscription event counts as done only if a block completed\n  at that DA height. Blocks released from earlier heights are still\n  delivered, but no longer let the subscriber skip the other namespace\n  of a split height.\n- Read the expected proposer before checking whether a height is synced,\n  so a block committed between the two reads cannot fall back to the\n  genesis proposer.\n- The DA inclusion e2e test fails on metadata read errors instead of\n  treating them as \"not included\", and its comment describes the\n  settlement path it covers.\n\n* fix(syncing): release held DA blocks when a proposer rotation is applied\n\nBlocks from a rotated proposer that land on DA before the rotation is\napplied are held by the retriever. They were only rechecked when the\nretriever processed another DA height. In subscription mode the follower\nonly sees heights with blobs in the chain's namespaces, so after\ncatch-up a held block waited for the next blob, indefinitely on an idle\nchain.\n\nWhen applying a block changes the next proposer, the syncer now asks the\nretriever for held blocks that have become valid and pipes them in.\n\n* fix(submitting): count DA inclusion only for the stored block's markers\n\nThe retriever marks a future height DA included when its header and data\ncome from the proposer the node expects. Before a rotation is applied\nthat is still the old proposer, so a block it signs for a later height\nleaves markers behind. The DA inclusion loop looked markers up by height\nonly, so it could count a height as DA included from those markers when\nthe accepted proposer's header or data was not on DA.\n\nIsHeightDAIncluded and setNodeHeightToDAHeight now take the stored\nheader and accept a height only when its markers are for that block's\nheader hash and data commitment. Placeholders restored from the store\nafter a restart still count, since their hash is not known.\n\nAlso keep handing off released held blocks when PipeEvent fails on\nshutdown; it keeps each one as pending.\n\n* fix(syncing): dedup DA candidates in constant time and pair split synced blocks\n\n- Held header and data candidates were deduplicated by comparing each new\n  blob with every one held at its height, hashing both headers each time,\n  under the retriever lock. Anyone can post many distinct blobs for one\n  height, so this was quadratic: 8,000 junk headers took about 14s. Each\n  candidate's key is now computed once and kept in a per-height set,\n  dropped once nothing is held for the height.\n- For a height the node already holds, the stored block's header or data\n  is now kept until the other half lands, so the block completes inline\n  at the DA height of its second half. Settling deleted the first half,\n  so neither DA height produced an event and the subscriber re-fetched\n  both through catch-up.",
+          "timestamp": "2026-12-04T10:01:43Z",
+          "tree_id": "0d8ad1559d0972593eff469eb13f5a95dd549c4a",
+          "url": "https://github.com/evstack/ev-node/commit/4641cdc0e58ac8d0f0649612237672f39e535ac8"
+        },
+        "date": 1796380383529,
+        "tool": "go",
+        "benches": [
+          {
+            "name": "BenchmarkProduceBlock/100_txs",
+            "value": 29815,
+            "unit": "ns/op\t   10086 B/op\t      55 allocs/op",
+            "extra": "39952 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkProduceBlock/100_txs - ns/op",
+            "value": 29815,
+            "unit": "ns/op",
+            "extra": "39952 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkProduceBlock/100_txs - B/op",
+            "value": 10086,
+            "unit": "B/op",
+            "extra": "39952 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkProduceBlock/100_txs - allocs/op",
+            "value": 55,
+            "unit": "allocs/op",
+            "extra": "39952 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkProduceBlock/empty_batch",
+            "value": 25365,
+            "unit": "ns/op\t    5099 B/op\t      51 allocs/op",
+            "extra": "48409 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkProduceBlock/empty_batch - ns/op",
+            "value": 25365,
+            "unit": "ns/op",
+            "extra": "48409 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkProduceBlock/empty_batch - B/op",
+            "value": 5099,
+            "unit": "B/op",
+            "extra": "48409 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkProduceBlock/empty_batch - allocs/op",
+            "value": 51,
+            "unit": "allocs/op",
+            "extra": "48409 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkProduceBlock/single_tx",
+            "value": 25587,
+            "unit": "ns/op\t    5286 B/op\t      55 allocs/op",
+            "extra": "47708 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkProduceBlock/single_tx - ns/op",
+            "value": 25587,
+            "unit": "ns/op",
+            "extra": "47708 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkProduceBlock/single_tx - B/op",
+            "value": 5286,
+            "unit": "B/op",
+            "extra": "47708 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkProduceBlock/single_tx - allocs/op",
+            "value": 55,
+            "unit": "allocs/op",
+            "extra": "47708 times\n4 procs"
           }
         ]
       }
