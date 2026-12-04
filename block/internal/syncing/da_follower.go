@@ -114,8 +114,7 @@ func (f *daFollower) HandleEvent(ctx context.Context, ev datypes.SubscriptionEve
 		completed = completed || event.DaHeight == ev.Height
 	}
 	// Events from earlier DA heights, e.g. held for a proposer rotation, say
-	// nothing about this height: with split namespaces its other half may still
-	// be on its way.
+	// nothing about this height, so leave it to catch-up.
 	if !completed {
 		return errors.New("skip inline: no complete events at this height") // subscriber rolls back
 	}
