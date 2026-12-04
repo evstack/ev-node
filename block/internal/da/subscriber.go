@@ -63,6 +63,11 @@ type Subscriber struct {
 	// namespaces to subscribe on. When multiple, they are merged.
 	namespaces [][]byte
 
+	// inline is whether an event can be processed as its height's only
+	// notification. With distinct namespaces each event carries one
+	// namespace's blobs, so heights are left to catch-up, which reads them all.
+	inline bool
+
 	// localDAHeight is only written by catchupLoop (via CAS) and read by
 	// followLoop to determine whether inline processing is possible.
 	localDAHeight atomic.Uint64
@@ -102,9 +107,13 @@ func NewSubscriber(cfg SubscriberConfig) *Subscriber {
 		logger:              cfg.Logger,
 		handler:             cfg.Handler,
 		namespaces:          cfg.Namespaces,
+		inline:              true,
 		catchupSignal:       make(chan struct{}, 1),
 		daBlockTime:         cfg.DABlockTime,
 		fetchBlockTimestamp: cfg.FetchBlockTimestamp,
+	}
+	for _, ns := range s.namespaces {
+		s.inline = s.inline && bytes.Equal(ns, s.namespaces[0])
 	}
 	s.localDAHeight.Store(cfg.StartHeight)
 	s.highestSeenDAHeight.Store(cfg.StartHeight)
@@ -313,7 +322,7 @@ func (s *Subscriber) runSubscription(ctx context.Context) error {
 			s.updateHighest(ev.Height)
 
 			local := s.localDAHeight.Load()
-			isInline := ev.Height == local && s.localDAHeight.CompareAndSwap(local, local+1)
+			isInline := s.inline && ev.Height == local && s.localDAHeight.CompareAndSwap(local, local+1)
 
 			err = s.handler.HandleEvent(subCtx, ev, isInline)
 			if isInline {
@@ -326,6 +335,9 @@ func (s *Subscriber) runSubscription(ctx context.Context) error {
 					}
 				} else {
 					s.localDAHeight.Store(local)
+					// Catch-up may have run while the height was claimed and
+					// stopped at it; nothing else wakes it on an idle chain.
+					s.signalCatchup()
 					s.logger.Debug().Err(err).Uint64("da_height", ev.Height).
 						Msg("inline processing skipped/failed, rolling back")
 				}
