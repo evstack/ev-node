@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -20,7 +21,9 @@ import (
 
 	"github.com/evstack/ev-node/block/internal/cache"
 	"github.com/evstack/ev-node/block/internal/common"
+	"github.com/evstack/ev-node/pkg/blobsize"
 	"github.com/evstack/ev-node/pkg/config"
+	datypes "github.com/evstack/ev-node/pkg/da/types"
 	"github.com/evstack/ev-node/pkg/genesis"
 	"github.com/evstack/ev-node/pkg/rpc/server"
 	"github.com/evstack/ev-node/pkg/signer"
@@ -257,16 +260,19 @@ func TestSubmitter_setNodeHeightToDAHeight_Errors(t *testing.T) {
 
 func TestSubmitter_initializeDAIncludedHeight(t *testing.T) {
 	ctx := t.Context()
-	_, st := newTestCacheAndStore(t)
+	cm, st := newTestCacheAndStore(t)
 
 	// write DAIncludedHeightKey
 	bz := make([]byte, 8)
 	binary.LittleEndian.PutUint64(bz, 7)
 	require.NoError(t, st.SetMetadata(ctx, store.DAIncludedHeightKey, bz))
 
-	s := &Submitter{store: st, daIncludedHeight: &atomic.Uint64{}, logger: zerolog.Nop()}
+	s := &Submitter{store: st, cache: cm, daIncludedHeight: &atomic.Uint64{}, logger: zerolog.Nop()}
 	require.NoError(t, s.initializeDAIncludedHeight(ctx))
 	assert.Equal(t, uint64(7), s.GetDAIncludedHeight())
+	// A node promoted after a rotation must not resubmit what is already on DA.
+	assert.Equal(t, uint64(7), cm.GetLastSubmittedHeaderHeight())
+	assert.Equal(t, uint64(7), cm.GetLastSubmittedDataHeight())
 }
 
 func TestSubmitter_processDAInclusionLoop_advances(t *testing.T) {
@@ -349,6 +355,8 @@ func TestSubmitter_processDAInclusionLoop_advances(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, uint64(2), binary.LittleEndian.Uint64(localHeightBz))
 
+	assert.Equal(t, uint64(2), cm.GetLastSubmittedHeaderHeight())
+	assert.Equal(t, uint64(2), cm.GetLastSubmittedDataHeight())
 }
 
 // TestSubmitter_processDAInclusionLoop_setFinalFailureDoesNotHalt ensures that
@@ -852,4 +860,261 @@ func TestSubmitter_setNodeHeightToDAHeight_AfterRestart(t *testing.T) {
 
 	err = s.setNodeHeightToDAHeight(ctx, 3, h3, d3, false)
 	require.NoError(t, err, "setNodeHeightToDAHeight must still work once real hashes are populated")
+}
+
+func TestOwnRun(t *testing.T) {
+	errUnknown := errors.New("unknown producer")
+	for _, tc := range []struct {
+		name       string
+		own        []bool
+		errAt      int
+		start, end int
+	}{
+		{name: "all own", own: []bool{true, true, true}, errAt: -1, start: 0, end: 3},
+		{name: "leading foreign skipped", own: []bool{false, false, true, true}, errAt: -1, start: 2, end: 4},
+		{name: "stops before next foreign", own: []bool{true, true, false, true}, errAt: -1, start: 0, end: 2},
+		{name: "skips then stops", own: []bool{false, true, false, true}, errAt: -1, start: 1, end: 2},
+		{name: "all foreign", own: []bool{false, false}, errAt: -1, start: 2, end: 2},
+		{name: "empty", own: nil, errAt: -1, start: 0, end: 0},
+		{name: "unknown producer is not skipped", own: []bool{false, true, true}, errAt: 1, start: 1, end: 1},
+		{name: "unknown producer ends the run", own: []bool{true, true, true}, errAt: 1, start: 0, end: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			start, end := ownRun(len(tc.own), func(i int) (bool, error) {
+				if i == tc.errAt {
+					return false, errUnknown
+				}
+				return tc.own[i], nil
+			})
+			assert.Equal(t, tc.start, start)
+			assert.Equal(t, tc.end, end)
+		})
+	}
+}
+
+// After a proposer rotation the store holds blocks from both proposers. Only
+// the local signer's run is submitted, and the cursor moves past the other
+// proposer's blocks before it.
+func TestSubmitter_ownPendingSkipsOtherProposersBlocks(t *testing.T) {
+	ctx := t.Context()
+	cm, st := newTestCacheAndStore(t)
+	ownAddr, ownPub, ownSigner := createTestSigner(t)
+	otherAddr, otherPub, _ := createTestSigner(t)
+	s := &Submitter{store: st, cache: cm, signer: ownSigner, logger: zerolog.Nop()}
+
+	own := types.Signer{PubKey: ownPub, Address: ownAddr}
+	other := types.Signer{PubKey: otherPub, Address: otherAddr}
+	producers := []types.Signer{other, other, own, own, other}
+
+	batch, err := st.NewBatch(ctx)
+	require.NoError(t, err)
+	for i, producer := range producers {
+		h, d := newHeaderAndData("test-chain", uint64(i+1), true)
+		h.Signer = producer
+		require.NoError(t, batch.SaveBlockData(h, d, &types.Signature{}))
+	}
+	require.NoError(t, batch.SetHeight(uint64(len(producers))))
+	require.NoError(t, batch.Commit())
+
+	heightsOf := func(n int, height func(i int) uint64) []uint64 {
+		out := make([]uint64, n)
+		for i := range out {
+			out[i] = height(i)
+		}
+		return out
+	}
+
+	headers, marshalledHeaders, err := cm.GetPendingHeaders(ctx)
+	require.NoError(t, err)
+	headers, marshalledHeaders = s.ownPendingHeaders(ctx, headers, marshalledHeaders)
+	assert.Equal(t, []uint64{3, 4}, heightsOf(len(headers), func(i int) uint64 { return headers[i].Height() }))
+	assert.Len(t, marshalledHeaders, 2)
+	assert.Equal(t, uint64(2), cm.GetLastSubmittedHeaderHeight())
+
+	data, marshalledData, err := cm.GetPendingData(ctx)
+	require.NoError(t, err)
+	data, marshalledData = s.ownPendingData(ctx, data, marshalledData)
+	assert.Equal(t, []uint64{3, 4}, heightsOf(len(data), func(i int) uint64 { return data[i].Height() }))
+	assert.Len(t, marshalledData, 2)
+	assert.Equal(t, uint64(2), cm.GetLastSubmittedDataHeight())
+
+	// Once the local run is submitted, the trailing block from the other
+	// proposer is skipped and nothing is left to submit.
+	cm.SetLastSubmittedHeaderHeight(ctx, 4)
+	cm.SetLastSubmittedDataHeight(ctx, 4)
+
+	headers, marshalledHeaders, err = cm.GetPendingHeaders(ctx)
+	require.NoError(t, err)
+	headers, _ = s.ownPendingHeaders(ctx, headers, marshalledHeaders)
+	assert.Empty(t, headers)
+	assert.Equal(t, uint64(5), cm.GetLastSubmittedHeaderHeight())
+
+	data, marshalledData, err = cm.GetPendingData(ctx)
+	require.NoError(t, err)
+	data, _ = s.ownPendingData(ctx, data, marshalledData)
+	assert.Empty(t, data)
+	assert.Equal(t, uint64(5), cm.GetLastSubmittedDataHeight())
+}
+
+type recordingDASubmitter struct {
+	mu                  sync.Mutex
+	headers, dataHeight []uint64
+}
+
+func (r *recordingDASubmitter) SubmitHeaders(ctx context.Context, headers []*types.SignedHeader, _ [][]byte, cm cache.Manager, _ signer.Signer) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, h := range headers {
+		r.headers = append(r.headers, h.Height())
+	}
+	cm.SetLastSubmittedHeaderHeight(ctx, headers[len(headers)-1].Height())
+	return nil
+}
+
+func (r *recordingDASubmitter) SubmitData(ctx context.Context, data []*types.SignedData, _ [][]byte, cm cache.Manager, _ signer.Signer) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, d := range data {
+		r.dataHeight = append(r.dataHeight, d.Height())
+	}
+	cm.SetLastSubmittedDataHeight(ctx, data[len(data)-1].Height())
+	return nil
+}
+
+// A proposer demoted by a rotation stops its submitter right after producing
+// its last blocks. Stop must post those, and only those, since no other node
+// can sign them for DA, including runs separated by another proposer's blocks.
+func TestSubmitter_StopFlushesOwnPendingBlocks(t *testing.T) {
+	ctx := t.Context()
+	cm, st := newTestCacheAndStore(t)
+	ownAddr, ownPub, ownSigner := createTestSigner(t)
+	otherAddr, otherPub, _ := createTestSigner(t)
+	own := types.Signer{PubKey: ownPub, Address: ownAddr}
+	other := types.Signer{PubKey: otherPub, Address: otherAddr}
+
+	batch, err := st.NewBatch(ctx)
+	require.NoError(t, err)
+	producers := []types.Signer{other, own, own, other, own}
+	for i, producer := range producers {
+		h, d := newHeaderAndData("test-chain", uint64(i+1), true)
+		h.Signer = producer
+		require.NoError(t, batch.SaveBlockData(h, d, &types.Signature{}))
+	}
+	require.NoError(t, batch.SetHeight(uint64(len(producers))))
+	require.NoError(t, batch.Commit())
+
+	cfg := config.DefaultConfig()
+	cfg.Node.Aggregator = true
+	rec := &recordingDASubmitter{}
+	s := &Submitter{store: st, cache: cm, config: cfg, daSubmitter: rec, signer: ownSigner, logger: zerolog.Nop()}
+	require.NoError(t, s.Stop())
+
+	assert.Equal(t, []uint64{2, 3, 5}, rec.headers)
+	assert.Equal(t, []uint64{2, 3, 5}, rec.dataHeight)
+}
+
+// Each DA submission posts at most one size-limited batch, so the flush on
+// stop has to keep submitting until all of this node's blocks are posted.
+func TestSubmitter_StopFlushesEveryBatch(t *testing.T) {
+	ctx := t.Context()
+	cm, st := newTestCacheAndStore(t)
+	addr, pub, sgn := createTestSigner(t)
+
+	const n = 16
+	batch, err := st.NewBatch(ctx)
+	require.NoError(t, err)
+	for i := range uint64(n) {
+		h, d := newHeaderAndData("test-chain", i+1, true)
+		h.ProposerAddress = addr
+		h.Signer = types.Signer{PubKey: pub, Address: addr}
+		d.Txs = types.Txs{make([]byte, 1024)}
+		require.NoError(t, batch.SaveBlockData(h, d, &types.Signature{}))
+	}
+	require.NoError(t, batch.SetHeight(n))
+	require.NoError(t, batch.Commit())
+
+	// Room for one signed data blob, or a few headers, per batch.
+	_, marshalled, err := cm.GetPendingData(ctx)
+	require.NoError(t, err)
+	maxBlob := blobsize.DefaultMaxBlobSize
+	blobsize.DefaultMaxBlobSize = uint64(len(marshalled[0])) * 3 / 2
+	t.Cleanup(func() { blobsize.DefaultMaxBlobSize = maxBlob })
+
+	cfg := config.DefaultConfig()
+	cfg.Node.Aggregator = true
+	cfg.DA.Namespace = "ns-header"
+	cfg.DA.DataNamespace = "ns-data"
+	client := testmocks.NewMockClient(t)
+	client.On("GetHeaderNamespace").Return([]byte("ns-header")).Maybe()
+	client.On("GetDataNamespace").Return([]byte("ns-data")).Maybe()
+	client.On("Submit", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).
+		Return(func(_ context.Context, blobs [][]byte, _ float64, _ []byte, _ []byte) datypes.ResultSubmit {
+			return datypes.ResultSubmit{BaseResult: datypes.BaseResult{Code: datypes.StatusSuccess, SubmittedCount: uint64(len(blobs)), Height: 1}}
+		})
+	gen := genesis.Genesis{ChainID: "test-chain", InitialHeight: 1, ProposerAddress: addr}
+	daSub := NewDASubmitter(client, cfg, gen, common.DefaultBlockOptions(), common.NopMetrics(), zerolog.Nop(), noopDAHintAppender{}, noopDAHintAppender{})
+
+	s := &Submitter{store: st, cache: cm, config: cfg, daSubmitter: daSub, signer: sgn, logger: zerolog.Nop()}
+	require.NoError(t, s.Stop())
+
+	assert.Equal(t, uint64(n), cm.GetLastSubmittedHeaderHeight())
+	assert.Equal(t, uint64(n), cm.GetLastSubmittedDataHeight())
+}
+
+// Sync nodes have no signer and must not try to submit on stop.
+func TestSubmitter_StopWithoutSignerDoesNotFlush(t *testing.T) {
+	cm, st := newTestCacheAndStore(t)
+	rec := &recordingDASubmitter{}
+	s := &Submitter{store: st, cache: cm, daSubmitter: rec, logger: zerolog.Nop()}
+	require.NoError(t, s.Stop())
+	assert.Empty(t, rec.headers)
+	assert.Empty(t, rec.dataHeight)
+}
+
+// A promotable node keeps its signer in sync mode, and its submitter is
+// stopped on every promotion. The leader's submission loop posts the same
+// blocks, so a flush there would only delay block production.
+func TestSubmitter_StopInSyncModeDoesNotFlush(t *testing.T) {
+	ctx := t.Context()
+	cm, st := newTestCacheAndStore(t)
+	addr, pub, sgn := createTestSigner(t)
+
+	batch, err := st.NewBatch(ctx)
+	require.NoError(t, err)
+	h, d := newHeaderAndData("test-chain", 1, true)
+	h.Signer = types.Signer{PubKey: pub, Address: addr}
+	require.NoError(t, batch.SaveBlockData(h, d, &types.Signature{}))
+	require.NoError(t, batch.SetHeight(1))
+	require.NoError(t, batch.Commit())
+
+	rec := &recordingDASubmitter{}
+	s := &Submitter{store: st, cache: cm, config: config.DefaultConfig(), daSubmitter: rec, signer: sgn, logger: zerolog.Nop()}
+	require.NoError(t, s.Stop())
+	assert.Empty(t, rec.headers)
+	assert.Empty(t, rec.dataHeight)
+}
+
+// Raft nodes share one key and the new leader resumes from the replicated
+// last submitted height, so a stepping-down leader must not post duplicates.
+func TestSubmitter_StopUnderRaftDoesNotFlush(t *testing.T) {
+	ctx := t.Context()
+	cm, st := newTestCacheAndStore(t)
+	addr, pub, sgn := createTestSigner(t)
+
+	batch, err := st.NewBatch(ctx)
+	require.NoError(t, err)
+	h, d := newHeaderAndData("test-chain", 1, true)
+	h.Signer = types.Signer{PubKey: pub, Address: addr}
+	require.NoError(t, batch.SaveBlockData(h, d, &types.Signature{}))
+	require.NoError(t, batch.SetHeight(1))
+	require.NoError(t, batch.Commit())
+
+	cfg := config.DefaultConfig()
+	cfg.Node.Aggregator = true
+	cfg.Raft.Enable = true
+	rec := &recordingDASubmitter{}
+	s := &Submitter{store: st, cache: cm, config: cfg, daSubmitter: rec, signer: sgn, logger: zerolog.Nop()}
+	require.NoError(t, s.Stop())
+	assert.Empty(t, rec.headers)
+	assert.Empty(t, rec.dataHeight)
 }
