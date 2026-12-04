@@ -961,27 +961,29 @@ type recordingDASubmitter struct {
 	headers, dataHeight []uint64
 }
 
-func (r *recordingDASubmitter) SubmitHeaders(_ context.Context, headers []*types.SignedHeader, _ [][]byte, _ cache.Manager, _ signer.Signer) error {
+func (r *recordingDASubmitter) SubmitHeaders(ctx context.Context, headers []*types.SignedHeader, _ [][]byte, cm cache.Manager, _ signer.Signer) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	for _, h := range headers {
 		r.headers = append(r.headers, h.Height())
 	}
+	cm.SetLastSubmittedHeaderHeight(ctx, headers[len(headers)-1].Height())
 	return nil
 }
 
-func (r *recordingDASubmitter) SubmitData(_ context.Context, data []*types.SignedData, _ [][]byte, _ cache.Manager, _ signer.Signer) error {
+func (r *recordingDASubmitter) SubmitData(ctx context.Context, data []*types.SignedData, _ [][]byte, cm cache.Manager, _ signer.Signer) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	for _, d := range data {
 		r.dataHeight = append(r.dataHeight, d.Height())
 	}
+	cm.SetLastSubmittedDataHeight(ctx, data[len(data)-1].Height())
 	return nil
 }
 
 // A proposer demoted by a rotation stops its submitter right after producing
 // its last blocks. Stop must post those, and only those, since no other node
-// can sign them for DA.
+// can sign them for DA, including runs separated by another proposer's blocks.
 func TestSubmitter_StopFlushesOwnPendingBlocks(t *testing.T) {
 	ctx := t.Context()
 	cm, st := newTestCacheAndStore(t)
@@ -992,20 +994,21 @@ func TestSubmitter_StopFlushesOwnPendingBlocks(t *testing.T) {
 
 	batch, err := st.NewBatch(ctx)
 	require.NoError(t, err)
-	for i, producer := range []types.Signer{other, own, own} {
+	producers := []types.Signer{other, own, own, other, own}
+	for i, producer := range producers {
 		h, d := newHeaderAndData("test-chain", uint64(i+1), true)
 		h.Signer = producer
 		require.NoError(t, batch.SaveBlockData(h, d, &types.Signature{}))
 	}
-	require.NoError(t, batch.SetHeight(3))
+	require.NoError(t, batch.SetHeight(uint64(len(producers))))
 	require.NoError(t, batch.Commit())
 
 	rec := &recordingDASubmitter{}
 	s := &Submitter{store: st, cache: cm, daSubmitter: rec, signer: ownSigner, logger: zerolog.Nop()}
 	require.NoError(t, s.Stop())
 
-	assert.Equal(t, []uint64{2, 3}, rec.headers)
-	assert.Equal(t, []uint64{2, 3}, rec.dataHeight)
+	assert.Equal(t, []uint64{2, 3, 5}, rec.headers)
+	assert.Equal(t, []uint64{2, 3, 5}, rec.dataHeight)
 }
 
 // Each DA submission posts at most one size-limited batch, so the flush on
