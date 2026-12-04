@@ -162,6 +162,29 @@ func TestCache_RestoreFromStore_PlaceholderOverwrittenByRealHash(t *testing.T) {
 	assert.Equal(t, uint64(99), daH2)
 }
 
+func TestCache_getDAIncludedByHeightAndHash(t *testing.T) {
+	st := testMemStore(t)
+	writeSnapshot(t, st, "hdr/", []snapshotEntry{{blockHeight: 3, daHeight: 99}})
+	c := NewCache(st, "hdr/")
+	require.NoError(t, c.RestoreFromStore(context.Background(), 0))
+
+	daH, ok := c.getDAIncludedByHeightAndHash(3, "anyHash")
+	require.True(t, ok, "a restored placeholder stands in for any hash")
+	assert.Equal(t, uint64(99), daH)
+
+	c.setDAIncluded("hashA", 100, 4)
+	daH, ok = c.getDAIncludedByHeightAndHash(4, "hashA")
+	require.True(t, ok)
+	assert.Equal(t, uint64(100), daH)
+
+	_, ok = c.getDAIncludedByHeightAndHash(4, "hashB")
+	assert.False(t, ok, "a marker for another block at the same height")
+
+	c.removeDAIncluded("hashA")
+	_, ok = c.getDAIncludedByHeightAndHash(4, "hashA")
+	assert.False(t, ok)
+}
+
 // TestCache_RestoreFromStore_RoundTrip verifies that SaveToStore persists a
 // snapshot that a freshly-constructed cache can fully recover.
 func TestCache_RestoreFromStore_RoundTrip(t *testing.T) {

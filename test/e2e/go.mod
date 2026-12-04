@@ -3,6 +3,7 @@ module github.com/evstack/ev-node/test/e2e
 go 1.26.0
 
 require (
+	connectrpc.com/connect v1.21.0
 	cosmossdk.io/math v1.5.3
 	github.com/celestiaorg/go-square/v3 v3.0.2
 	github.com/celestiaorg/tastora v0.20.0
@@ -36,7 +37,6 @@ require (
 	cloud.google.com/go/iam v1.12.0 // indirect
 	cloud.google.com/go/kms v1.35.0 // indirect
 	cloud.google.com/go/longrunning v1.2.0 // indirect
-	connectrpc.com/connect v1.21.0 // indirect
 	connectrpc.com/grpcreflect v1.3.1 // indirect
 	cosmossdk.io/api v0.9.2 // indirect
 	cosmossdk.io/collections v1.3.1 // indirect

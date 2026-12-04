@@ -60,6 +60,13 @@ func (t *tracedDARetriever) ProcessBlobs(ctx context.Context, blobs [][]byte, da
 	return t.inner.ProcessBlobs(ctx, blobs, daHeight)
 }
 
+func (t *tracedDARetriever) releaseHeld(ctx context.Context) []common.DAHeightEvent {
+	if releaser, ok := t.inner.(heldEventReleaser); ok {
+		return releaser.releaseHeld(ctx)
+	}
+	return nil
+}
+
 func (t *tracedDARetriever) removePendingData(height uint64) {
 	if cleaner, ok := t.inner.(pendingDataCleaner); ok {
 		cleaner.removePendingData(height)
