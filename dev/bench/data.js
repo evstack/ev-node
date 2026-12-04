@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796393607629,
+  "lastUpdate": 1796393610462,
   "repoUrl": "https://github.com/evstack/ev-node",
   "entries": {
     "EVM Contract Roundtrip": [
@@ -626,6 +626,102 @@ window.BENCHMARK_DATA = {
             "value": 55,
             "unit": "allocs/op",
             "extra": "27039 times\n4 procs"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "damiannolan@gmail.com",
+            "name": "Damian Nolan",
+            "username": "damiannolan"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "db306183782cfb60d3141c4dfa0b1912ddc3a89a",
+          "message": "fix(da): retry rolled-back inline heights and leave split namespaces to catch-up (#3531)\n\n* fix(da): retry rolled-back inline heights and leave split namespaces to catch-up\n\n- When inline processing failed, the subscriber rolled the claimed height\n  back without waking catch-up. If catch-up had run while the height was\n  claimed, it saw the head reached and stopped, so the height waited for\n  the next blob in the chain's namespaces: indefinitely on an idle chain.\n  The rollback now signals catch-up.\n- With separate header and data namespaces, each subscription event\n  carries one namespace's blobs. A height could be counted as done when\n  its header event completed one block, and the data event for another\n  block at that height was then ignored. Events are now processed inline\n  only when there is one distinct namespace; otherwise catch-up reads\n  every namespace for the height.\n\nCloses #3526\nCloses #3527\n\n* refactor(da): name the subscriber's namespace check for what it tests\n\n* fix(da): wake catch-up for deferred equal-height events\n\n* fix(da): wake catch-up while a height is claimed",
+          "timestamp": "2026-12-04T13:44:42Z",
+          "tree_id": "97009ae1460202d8a50a4ef4ff2cd4a247120c12",
+          "url": "https://github.com/evstack/ev-node/commit/db306183782cfb60d3141c4dfa0b1912ddc3a89a"
+        },
+        "date": 1796393609832,
+        "tool": "go",
+        "benches": [
+          {
+            "name": "BenchmarkProduceBlock/empty_batch",
+            "value": 31871,
+            "unit": "ns/op\t    4770 B/op\t      51 allocs/op",
+            "extra": "37321 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkProduceBlock/empty_batch - ns/op",
+            "value": 31871,
+            "unit": "ns/op",
+            "extra": "37321 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkProduceBlock/empty_batch - B/op",
+            "value": 4770,
+            "unit": "B/op",
+            "extra": "37321 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkProduceBlock/empty_batch - allocs/op",
+            "value": 51,
+            "unit": "allocs/op",
+            "extra": "37321 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkProduceBlock/single_tx",
+            "value": 32409,
+            "unit": "ns/op\t    4968 B/op\t      55 allocs/op",
+            "extra": "36986 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkProduceBlock/single_tx - ns/op",
+            "value": 32409,
+            "unit": "ns/op",
+            "extra": "36986 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkProduceBlock/single_tx - B/op",
+            "value": 4968,
+            "unit": "B/op",
+            "extra": "36986 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkProduceBlock/single_tx - allocs/op",
+            "value": 55,
+            "unit": "allocs/op",
+            "extra": "36986 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkProduceBlock/100_txs",
+            "value": 38189,
+            "unit": "ns/op\t   10256 B/op\t      55 allocs/op",
+            "extra": "31468 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkProduceBlock/100_txs - ns/op",
+            "value": 38189,
+            "unit": "ns/op",
+            "extra": "31468 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkProduceBlock/100_txs - B/op",
+            "value": 10256,
+            "unit": "B/op",
+            "extra": "31468 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkProduceBlock/100_txs - allocs/op",
+            "value": 55,
+            "unit": "allocs/op",
+            "extra": "31468 times\n4 procs"
           }
         ]
       }
