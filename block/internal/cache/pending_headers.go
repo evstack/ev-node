@@ -11,17 +11,12 @@ import (
 	"github.com/evstack/ev-node/types"
 )
 
-// PendingHeaders maintains headers that need to be published to DA layer
-//
-// Important assertions:
-// - headers are safely stored in database before submission to DA
-// - headers are always pushed to DA in order (by height)
-// - DA submission of multiple headers is atomic - it's impossible to submit only part of a batch
-//
-// lastSubmittedHeaderHeight is updated only after receiving confirmation from DA.
-// Worst case scenario is when headers were successfully submitted to DA, but confirmation was not received (e.g. node was
-// restarted, networking issue occurred). In this case headers are re-submitted to DA (it's extra cost).
-// evolve is able to skip duplicate headers so this shouldn't affect full nodes.
+// PendingHeaders tracks stored headers awaiting publication to the DA layer.
+// The submitter sends headers in height order in size-limited batches. It
+// advances the cursor through the prefix a DA response reports as submitted,
+// which can be shorter than the batch. The cursor can also skip headers from
+// other proposers or heights already included in DA.
+// If a response is lost, the same headers may be submitted again.
 type PendingHeaders struct {
 	base *pendingBase[*types.SignedHeader]
 }
