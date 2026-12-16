@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797421036005,
+  "lastUpdate": 1797421038637,
   "repoUrl": "https://github.com/evstack/ev-node",
   "entries": {
     "EVM Contract Roundtrip": [
@@ -770,6 +770,102 @@ window.BENCHMARK_DATA = {
             "value": 55,
             "unit": "allocs/op",
             "extra": "31468 times\n4 procs"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "27022259+auricom@users.noreply.github.com",
+            "name": "auricom",
+            "username": "auricom"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "a9a34b8206c463e62dbd8eb9babdda1644b98c51",
+          "message": "fix(syncing): avoid retaining committed blocks during DA replay (#3542)\n\n* fix(syncing): avoid retaining committed blocks during DA replay\n\n* fix(syncing): address PR #3542 review with DA follower backpressure and replay cleanup\n\n* fix(syncing): release discarded DA data after PR #3542 review\n\n* fix(syncing): fall back to genesis on unreadable DA metadata after PR #3542 review",
+          "timestamp": "2026-12-16T11:05:57Z",
+          "tree_id": "37e2e5246fa2518c0b59770c0e30875b38fe11ca",
+          "url": "https://github.com/evstack/ev-node/commit/a9a34b8206c463e62dbd8eb9babdda1644b98c51"
+        },
+        "date": 1797421037986,
+        "tool": "go",
+        "benches": [
+          {
+            "name": "BenchmarkProduceBlock/empty_batch",
+            "value": 37291,
+            "unit": "ns/op\t    4877 B/op\t      51 allocs/op",
+            "extra": "32218 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkProduceBlock/empty_batch - ns/op",
+            "value": 37291,
+            "unit": "ns/op",
+            "extra": "32218 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkProduceBlock/empty_batch - B/op",
+            "value": 4877,
+            "unit": "B/op",
+            "extra": "32218 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkProduceBlock/empty_batch - allocs/op",
+            "value": 51,
+            "unit": "allocs/op",
+            "extra": "32218 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkProduceBlock/single_tx",
+            "value": 37324,
+            "unit": "ns/op\t    5058 B/op\t      55 allocs/op",
+            "extra": "32660 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkProduceBlock/single_tx - ns/op",
+            "value": 37324,
+            "unit": "ns/op",
+            "extra": "32660 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkProduceBlock/single_tx - B/op",
+            "value": 5058,
+            "unit": "B/op",
+            "extra": "32660 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkProduceBlock/single_tx - allocs/op",
+            "value": 55,
+            "unit": "allocs/op",
+            "extra": "32660 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkProduceBlock/100_txs",
+            "value": 44255,
+            "unit": "ns/op\t   10377 B/op\t      55 allocs/op",
+            "extra": "27337 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkProduceBlock/100_txs - ns/op",
+            "value": 44255,
+            "unit": "ns/op",
+            "extra": "27337 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkProduceBlock/100_txs - B/op",
+            "value": 10377,
+            "unit": "B/op",
+            "extra": "27337 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkProduceBlock/100_txs - allocs/op",
+            "value": 55,
+            "unit": "allocs/op",
+            "extra": "27337 times\n4 procs"
           }
         ]
       }
