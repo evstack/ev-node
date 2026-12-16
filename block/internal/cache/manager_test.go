@@ -30,12 +30,6 @@ func TestManager_HeaderDataOperations(t *testing.T) {
 	m, err := NewManager(cfg, st, zerolog.Nop())
 	require.NoError(t, err)
 
-	// seen & DA included flags
-	m.SetHeaderSeen("h1", 1)
-	m.SetDataSeen("d1", 1)
-	assert.True(t, m.IsHeaderSeen("h1"))
-	assert.True(t, m.IsDataSeen("d1"))
-
 	m.SetHeaderDAIncluded("h1", 10, 2)
 	m.SetDataDAIncluded("d1", 11, 2)
 	_, ok := m.GetHeaderDAIncludedByHeight(2)
@@ -334,6 +328,10 @@ func TestManager_DaHeightAfterCacheClear(t *testing.T) {
 	m, err := NewManager(cfg, st, zerolog.Nop())
 	require.NoError(t, err)
 
+	m.SetHeaderDAIncluded(h1.Hash().String(), 150, 1)
+	_, ok := m.GetHeaderDAIncludedByHeight(1)
+	require.False(t, ok)
+
 	// DaHeight must reflect the finalized-tip DA height loaded from store
 	// metadata, not 0. The syncer uses this to seed daRetrieverHeight so the
 	// node does not re-scan DA from genesis after an operator-triggered clear.
@@ -384,4 +382,26 @@ func TestManager_DaHeightFromStoreOnRestore(t *testing.T) {
 	// there are no in-flight snapshot entries.
 	assert.Equal(t, uint64(205), m.DaHeight(),
 		"DaHeight should be seeded from finalized-tip HeightToDAHeight metadata on restore")
+}
+
+func TestReplayStart(t *testing.T) {
+	ctx := t.Context()
+	st := testMemStore(t)
+	put := func(key string, h uint64) {
+		require.NoError(t, st.SetMetadata(ctx, key, binary.LittleEndian.AppendUint64(nil, h)))
+	}
+	check := func(head, want uint64) {
+		t.Helper()
+		start, err := ReplayStart(ctx, st, head, 900, 10)
+		require.NoError(t, err)
+		require.Equal(t, want, start)
+	}
+	check(2, 10)
+	put(pkgstore.DAIncludedHeightKey, 1)
+	put(pkgstore.GetHeightToDAHeightHeaderKey(1), 101)
+	check(2, 10)
+	put(pkgstore.GetHeightToDAHeightDataKey(1), 100)
+	put(pkgstore.GetHeightToDAHeightHeaderKey(2), 500)
+	check(2, 100)
+	check(1, 900)
 }

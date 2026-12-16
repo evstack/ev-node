@@ -22,11 +22,11 @@ type snapshotEntry struct {
 
 const snapshotEntrySize = 16 // bytes per snapshotEntry
 
-// Cache tracks seen blocks and DA inclusion status.
+// Cache tracks DA inclusion status.
 type Cache struct {
-	mu sync.RWMutex
+	mu        sync.RWMutex
+	finalized uint64
 
-	hashes       map[string]bool
 	daIncluded   map[string]uint64
 	hashByHeight map[uint64]string
 	maxDAHeight  *atomic.Uint64
@@ -43,30 +43,12 @@ func (c *Cache) snapshotKey() string {
 // persist a snapshot so RestoreFromStore can recover in-flight state.
 func NewCache(s store.Store, keyPrefix string) *Cache {
 	return &Cache{
-		hashes:         make(map[string]bool),
 		daIncluded:     make(map[string]uint64),
 		hashByHeight:   make(map[uint64]string),
 		maxDAHeight:    &atomic.Uint64{},
 		store:          s,
 		storeKeyPrefix: keyPrefix,
 	}
-}
-
-func (c *Cache) isSeen(hash string) bool {
-	c.mu.RLock()
-	defer c.mu.RUnlock()
-	return c.hashes[hash]
-}
-
-func (c *Cache) setSeen(hash string, height uint64) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if existing, ok := c.hashByHeight[height]; ok && existing == hash {
-		c.hashes[existing] = true
-		return
-	}
-	c.hashes[hash] = true
-	c.hashByHeight[height] = hash
 }
 
 func (c *Cache) getDAIncluded(hash string) (uint64, bool) {
@@ -107,6 +89,9 @@ func (c *Cache) getDAIncludedByHeightAndHash(blockHeight uint64, hash string) (u
 func (c *Cache) setDAIncluded(hash string, daHeight uint64, blockHeight uint64) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if blockHeight <= c.finalized {
+		return
+	}
 	if prev, ok := c.hashByHeight[blockHeight]; ok && prev != hash {
 		delete(c.daIncluded, prev)
 	}
@@ -137,15 +122,21 @@ func (c *Cache) setMaxDAHeight(daHeight uint64) {
 	}
 }
 
+func (c *Cache) setFinalized(height uint64) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.finalized = max(c.finalized, height)
+}
+
 func (c *Cache) deleteAllForHeight(height uint64) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.finalized = max(c.finalized, height)
 	hash, ok := c.hashByHeight[height]
 	if !ok {
 		return
 	}
 	delete(c.hashByHeight, height)
-	delete(c.hashes, hash)
 	delete(c.daIncluded, hash)
 }
 

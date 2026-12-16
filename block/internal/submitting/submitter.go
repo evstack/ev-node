@@ -664,12 +664,5 @@ func (s *Submitter) IsHeightDAIncluded(height uint64, header *types.SignedHeader
 		return false, nil
 	}
 
-	dataCommitment := data.DACommitment()
-
-	_, headerIncluded := s.cache.GetHeaderDAIncludedByHeightAndHash(height, header.Hash().String())
-	_, dataIncluded := s.cache.GetDataDAIncludedByHeightAndHash(height, dataCommitment.String())
-
-	dataIncluded = bytes.Equal(dataCommitment, common.DataHashForEmptyTxs) || dataIncluded
-
-	return headerIncluded && dataIncluded, nil
+	return cache.HasInclusion(s.cache, height, header, data), nil
 }
