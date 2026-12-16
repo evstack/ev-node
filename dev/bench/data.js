@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796393610462,
+  "lastUpdate": 1797421036005,
   "repoUrl": "https://github.com/evstack/ev-node",
   "entries": {
     "EVM Contract Roundtrip": [
@@ -238,6 +238,54 @@ window.BENCHMARK_DATA = {
           {
             "name": "BenchmarkEvmContractRoundtrip - allocs/op",
             "value": 32792,
+            "unit": "allocs/op",
+            "extra": "2 times\n4 procs"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "27022259+auricom@users.noreply.github.com",
+            "name": "auricom",
+            "username": "auricom"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "a9a34b8206c463e62dbd8eb9babdda1644b98c51",
+          "message": "fix(syncing): avoid retaining committed blocks during DA replay (#3542)\n\n* fix(syncing): avoid retaining committed blocks during DA replay\n\n* fix(syncing): address PR #3542 review with DA follower backpressure and replay cleanup\n\n* fix(syncing): release discarded DA data after PR #3542 review\n\n* fix(syncing): fall back to genesis on unreadable DA metadata after PR #3542 review",
+          "timestamp": "2026-12-16T11:05:57Z",
+          "tree_id": "37e2e5246fa2518c0b59770c0e30875b38fe11ca",
+          "url": "https://github.com/evstack/ev-node/commit/a9a34b8206c463e62dbd8eb9babdda1644b98c51"
+        },
+        "date": 1797421031823,
+        "tool": "go",
+        "benches": [
+          {
+            "name": "BenchmarkEvmContractRoundtrip",
+            "value": 897613614,
+            "unit": "ns/op\t 4179652 B/op\t   35970 allocs/op",
+            "extra": "2 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkEvmContractRoundtrip - ns/op",
+            "value": 897613614,
+            "unit": "ns/op",
+            "extra": "2 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkEvmContractRoundtrip - B/op",
+            "value": 4179652,
+            "unit": "B/op",
+            "extra": "2 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkEvmContractRoundtrip - allocs/op",
+            "value": 35970,
             "unit": "allocs/op",
             "extra": "2 times\n4 procs"
           }
