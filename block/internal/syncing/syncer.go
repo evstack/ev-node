@@ -621,6 +621,7 @@ func (s *Syncer) enqueueEvent(ctx context.Context, event common.DAHeightEvent) e
 	// Pending events are drained starting at the next uncommitted height.
 	height := event.Header.Height()
 	if height <= s.getLastState().LastBlockHeight {
+		s.removePendingDAData(&event)
 		return nil
 	}
 
@@ -630,7 +631,7 @@ func (s *Syncer) enqueueEvent(ctx context.Context, event common.DAHeightEvent) e
 	default:
 		s.cache.SetPendingEvent(height, &event)
 		if height <= s.getLastState().LastBlockHeight {
-			s.cache.GetNextPendingEvent(height)
+			s.removePendingDAData(s.cache.GetNextPendingEvent(height))
 		}
 		return ctx.Err()
 	}
@@ -906,7 +907,7 @@ func (s *Syncer) trySyncNextBlockWithState(ctx context.Context, event *common.DA
 	}
 
 	// A duplicate can arrive while the block is being committed.
-	s.cache.GetNextPendingEvent(newState.LastBlockHeight)
+	s.removePendingDAData(s.cache.GetNextPendingEvent(newState.LastBlockHeight))
 
 	s.removePendingDAData(event)
 
@@ -932,7 +933,7 @@ func (s *Syncer) releaseHeldDAEvents(ctx context.Context) {
 }
 
 func (s *Syncer) removePendingDAData(event *common.DAHeightEvent) {
-	if event.Source != common.SourceDA {
+	if event == nil || event.Source != common.SourceDA {
 		return
 	}
 

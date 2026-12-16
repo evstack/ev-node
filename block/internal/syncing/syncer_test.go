@@ -613,11 +613,12 @@ func TestProcessHeightEvent_SyncsAndUpdatesState(t *testing.T) {
 	mockExec.EXPECT().ExecuteTxs(mock.Anything, mock.Anything, uint64(1), mock.Anything, lastState.AppHash).
 		Return([]byte("app1"), nil).Once()
 
-	evt := common.DAHeightEvent{Header: hdr, Data: data, Source: common.SourceDA, DaHeight: 1}
+	s.cache.SetPendingEvent(1, &common.DAHeightEvent{Header: hdr, Data: data, Source: common.SourceDA, DaHeight: 1})
+	evt := common.DAHeightEvent{Header: hdr, Data: data, Source: common.SourceP2P}
 	s.processHeightEvent(t.Context(), &evt)
 
 	requireEmptyChan(t, errChan)
-	require.NotContains(t, daRetriever.pendingData, uint64(1), "accepted DA data should be removed from the retriever pending data")
+	require.NotContains(t, daRetriever.pendingData, uint64(1), "pending DA duplicate should be removed from the retriever pending data")
 	h, err := st.Height(t.Context())
 	require.NoError(t, err)
 	assert.Equal(t, uint64(1), h)
@@ -2182,11 +2183,14 @@ func TestPipeEventHistoricalReplay(t *testing.T) {
 	cm, err := cache.NewManager(config.DefaultConfig(), st, zerolog.Nop())
 	require.NoError(t, err)
 	s := &Syncer{cache: cm, lastState: &atomic.Pointer[types.State]{}, heightInCh: make(chan common.DAHeightEvent, 1)}
+	r := &daRetriever{pendingData: map[uint64][]pendingData{1000: {{data: makeData("c", 1000, 1)}}}}
+	s.daRetriever = r
 	s.SetLastState(types.State{LastBlockHeight: 1000})
 	for h := uint64(1); h <= 1000; h++ {
 		header := &types.SignedHeader{Header: types.Header{BaseHeader: types.BaseHeader{Height: h}}}
 		require.NoError(t, s.PipeEvent(t.Context(), common.DAHeightEvent{Header: header, Source: common.SourceDA}))
 	}
+	require.Empty(t, r.pendingData)
 	require.Zero(t, cm.PendingEventsCount())
 	require.Empty(t, s.heightInCh)
 	next := &types.SignedHeader{Header: types.Header{BaseHeader: types.BaseHeader{Height: 1001}}}
