@@ -1513,7 +1513,7 @@ func TestSyncer_InitializeState_CallsReplayer(t *testing.T) {
 		nil,
 	)
 
-	mockStore.EXPECT().GetMetadata(mock.Anything, store.DAIncludedHeightKey).Return(nil, store.ErrNotFound)
+	mockStore.EXPECT().GetMetadata(mock.Anything, store.DAIncludedHeightKey).Return([]byte{1}, nil)
 
 	// Mock Batch operations
 	mockBatch := testmocks.NewMockBatch(t)

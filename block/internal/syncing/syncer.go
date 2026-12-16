@@ -420,7 +420,8 @@ func (s *Syncer) initializeState() error {
 	if s.daClient != nil && state.LastBlockHeight > 0 && s.config.DA.StartHeight == 0 {
 		start, err := cache.ReplayStart(s.ctx, s.store, state.LastBlockHeight, daHeight, s.genesis.DAStartHeight)
 		if err != nil {
-			return fmt.Errorf("determine DA replay start: %w", err)
+			s.logger.Warn().Err(err).Msg("cannot determine DA replay start, replaying from genesis")
+			start = s.genesis.DAStartHeight
 		}
 		if start < daHeight {
 			s.logger.Info().
