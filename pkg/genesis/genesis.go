@@ -56,8 +56,8 @@ func (g Genesis) Validate() error {
 		return fmt.Errorf("start_time cannot be zero time")
 	}
 
-	if g.ProposerAddress == nil {
-		return fmt.Errorf("proposer_address cannot be nil")
+	if len(g.ProposerAddress) == 0 {
+		return fmt.Errorf("proposer_address cannot be empty")
 	}
 
 	if g.DAEpochForcedInclusion < 1 {
