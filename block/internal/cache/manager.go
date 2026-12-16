@@ -26,15 +26,11 @@ const (
 	DataDAIncludedPrefix = "cache/data-da-included/"
 )
 
-// CacheManager provides thread-safe cache operations for tracking seen blocks
-// and DA inclusion status.
+// CacheManager provides thread-safe cache operations for DA inclusion and pending events.
 type CacheManager interface {
 	DaHeight() uint64
-	ReplayBacklogged(ctx context.Context) (bool, error)
 
 	// Header operations
-	IsHeaderSeen(hash string) bool
-	SetHeaderSeen(hash string, blockHeight uint64)
 	GetHeaderDAIncludedByHash(hash string) (uint64, bool)
 	GetHeaderDAIncludedByHeight(blockHeight uint64) (uint64, bool)
 	GetHeaderDAIncludedByHeightAndHash(blockHeight uint64, hash string) (uint64, bool)
@@ -42,8 +38,6 @@ type CacheManager interface {
 	RemoveHeaderDAIncluded(hash string)
 
 	// Data operations
-	IsDataSeen(hash string) bool
-	SetDataSeen(hash string, blockHeight uint64)
 	GetDataDAIncludedByHash(daCommitmentHash string) (uint64, bool)
 	GetDataDAIncludedByHeight(blockHeight uint64) (uint64, bool)
 	GetDataDAIncludedByHeightAndHash(blockHeight uint64, daCommitmentHash string) (uint64, bool)
@@ -53,6 +47,7 @@ type CacheManager interface {
 	// Pending events syncing coordination
 	GetNextPendingEvent(blockHeight uint64) *common.DAHeightEvent
 	SetPendingEvent(blockHeight uint64, event *common.DAHeightEvent)
+	HasPendingEvent(blockHeight uint64) bool
 	PendingEventsCount() int
 
 	// Store operations
@@ -145,14 +140,6 @@ func newManager(cfg config.Config, st store.Store, logger zerolog.Logger, restor
 }
 
 // Header operations
-func (m *implementation) IsHeaderSeen(hash string) bool {
-	return m.headerCache.isSeen(hash)
-}
-
-func (m *implementation) SetHeaderSeen(hash string, blockHeight uint64) {
-	m.headerCache.setSeen(hash, blockHeight)
-}
-
 func (m *implementation) GetHeaderDAIncludedByHash(hash string) (uint64, bool) {
 	return m.headerCache.getDAIncluded(hash)
 }
@@ -176,14 +163,6 @@ func (m *implementation) RemoveHeaderDAIncluded(hash string) {
 // DaHeight returns the highest DA height seen across header and data caches.
 func (m *implementation) DaHeight() uint64 {
 	return max(m.headerCache.daHeight(), m.dataCache.daHeight())
-}
-
-func (m *implementation) IsDataSeen(hash string) bool {
-	return m.dataCache.isSeen(hash)
-}
-
-func (m *implementation) SetDataSeen(hash string, blockHeight uint64) {
-	m.dataCache.setSeen(hash, blockHeight)
 }
 
 func (m *implementation) GetDataDAIncludedByHash(daCommitmentHash string) (uint64, bool) {
@@ -277,6 +256,13 @@ func (m *implementation) SetPendingEvent(height uint64, event *common.DAHeightEv
 	m.pendingMu.Lock()
 	m.pendingEvents[height] = event
 	m.pendingMu.Unlock()
+}
+
+func (m *implementation) HasPendingEvent(height uint64) bool {
+	m.pendingMu.Lock()
+	defer m.pendingMu.Unlock()
+	_, ok := m.pendingEvents[height]
+	return ok
 }
 
 func (m *implementation) PendingEventsCount() int {
@@ -399,8 +385,8 @@ func (m *implementation) initDAHeightFromStore(ctx context.Context) {
 		return
 	}
 
-	m.headerCache.deleteAllForHeight(daIncludedHeight)
-	m.dataCache.deleteAllForHeight(daIncludedHeight)
+	m.headerCache.setFinalized(daIncludedHeight)
+	m.dataCache.setFinalized(daIncludedHeight)
 
 	if h, ok, err := getMetadataUint64(ctx, m.store, store.GetHeightToDAHeightHeaderKey(daIncludedHeight)); err != nil {
 		m.logger.Error().Err(err).Msg("failed to read header DA height from store")
@@ -448,27 +434,4 @@ func HasInclusion(c CacheManager, height uint64, header *types.SignedHeader, dat
 	}
 	_, ok := c.GetDataDAIncludedByHeightAndHash(height, commitment.String())
 	return ok
-}
-
-const replayHighWatermark = 65536
-
-// ReplayBacklogged pauses retrieval only while the inclusion loop can drain
-// the backlog. A missing header or data blob may be at a later DA height.
-func (m *implementation) ReplayBacklogged(ctx context.Context) (bool, error) {
-	if max(m.headerCache.daIncludedLen(), m.dataCache.daIncludedLen()) < replayHighWatermark {
-		return false, nil
-	}
-	finalized, _, err := getMetadataUint64(ctx, m.store, store.DAIncludedHeightKey)
-	if err != nil {
-		return false, err
-	}
-	next := finalized + 1
-	header, data, err := m.store.GetBlockData(ctx, next)
-	if isNotFound(err) {
-		return false, nil
-	}
-	if err != nil {
-		return false, fmt.Errorf("load next unfinalized block %d: %w", next, err)
-	}
-	return HasInclusion(m, next, header, data), nil
 }

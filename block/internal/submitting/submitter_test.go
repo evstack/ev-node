@@ -598,22 +598,6 @@ func TestSubmitter_CacheClearedOnHeightInclusion(t *testing.T) {
 		require.NoError(t, batch.Commit())
 	}
 
-	// Set up cache with headers and data seen for all heights
-	cm.SetHeaderSeen(h1.Hash().String(), 1)
-	cm.SetDataSeen(d1.DACommitment().String(), 1)
-	cm.SetHeaderSeen(h2.Hash().String(), 2)
-	cm.SetDataSeen(d2.DACommitment().String(), 2)
-	cm.SetHeaderSeen(h3.Hash().String(), 3)
-	cm.SetDataSeen(d3.DACommitment().String(), 3)
-
-	// Verify items are seen in cache before processing
-	assert.True(t, cm.IsHeaderSeen(h1.Hash().String()))
-	assert.True(t, cm.IsDataSeen(d1.DACommitment().String()))
-	assert.True(t, cm.IsHeaderSeen(h2.Hash().String()))
-	assert.True(t, cm.IsDataSeen(d2.DACommitment().String()))
-	assert.True(t, cm.IsHeaderSeen(h3.Hash().String()))
-	assert.True(t, cm.IsDataSeen(d3.DACommitment().String()))
-
 	// Set DA inclusion for heights 1 and 2 only (height 3 will remain unprocessed)
 	cm.SetHeaderDAIncluded(h1.Hash().String(), 100, 1)
 	cm.SetDataDAIncluded(d1.DACommitment().String(), 100, 1)
@@ -633,12 +617,6 @@ func TestSubmitter_CacheClearedOnHeightInclusion(t *testing.T) {
 
 	require.NoError(t, s.Stop())
 
-	// Verify cache is cleared for processed heights (1 and 2)
-	assert.False(t, cm.IsHeaderSeen(h1.Hash().String()), "height 1 header should be cleared from cache")
-	assert.False(t, cm.IsDataSeen(d1.DACommitment().String()), "height 1 data should be cleared from cache")
-	assert.False(t, cm.IsHeaderSeen(h2.Hash().String()), "height 2 header should be cleared from cache")
-	assert.False(t, cm.IsDataSeen(d2.DACommitment().String()), "height 2 data should be cleared from cache")
-
 	// Verify DA inclusion status is removed for processed heights (cleaned up after finalization)
 	_, h1DAIncluded := cm.GetHeaderDAIncludedByHash(h1.Hash().String())
 	_, d1DAIncluded := cm.GetDataDAIncludedByHash(d1.DACommitment().String())
@@ -648,10 +626,6 @@ func TestSubmitter_CacheClearedOnHeightInclusion(t *testing.T) {
 	assert.False(t, d1DAIncluded, "height 1 data DA inclusion status should be removed after finalization")
 	assert.False(t, h2DAIncluded, "height 2 header DA inclusion status should be removed after finalization")
 	assert.False(t, d2DAIncluded, "height 2 data DA inclusion status should be removed after finalization")
-
-	// Verify unprocessed height 3 cache remains intact
-	assert.True(t, cm.IsHeaderSeen(h3.Hash().String()), "height 3 header should remain in cache")
-	assert.True(t, cm.IsDataSeen(d3.DACommitment().String()), "height 3 data should remain in cache")
 
 	// Verify height 3 has no DA inclusion status since it wasn't processed
 	_, h3DAIncluded := cm.GetHeaderDAIncludedByHash(h3.Hash().String())

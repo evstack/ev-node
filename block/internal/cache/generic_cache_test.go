@@ -255,10 +255,6 @@ func TestCache_RestoreFromStore_SkipsFinalizedEntries(t *testing.T) {
 func TestCache_BasicOperations(t *testing.T) {
 	c := NewCache(nil, "")
 
-	assert.False(t, c.isSeen("hash1"))
-	c.setSeen("hash1", 1)
-	assert.True(t, c.isSeen("hash1"))
-
 	_, ok := c.getDAIncluded("hash2")
 	assert.False(t, ok)
 	c.setDAIncluded("hash2", 100, 2)
@@ -268,18 +264,6 @@ func TestCache_BasicOperations(t *testing.T) {
 	c.removeDAIncluded("hash2")
 	_, ok = c.getDAIncluded("hash2")
 	assert.False(t, ok)
-}
-
-func TestCache_DeleteAllForHeight(t *testing.T) {
-	c := NewCache(nil, "")
-
-	c.setSeen("hash1", 1)
-	c.setSeen("hash2", 2)
-
-	c.deleteAllForHeight(1)
-
-	assert.False(t, c.isSeen("hash1"))
-	assert.True(t, c.isSeen("hash2"))
 }
 
 func TestCache_WithNilStore(t *testing.T) {
@@ -429,19 +413,14 @@ func TestCache_DeleteAllForHeight_CleansHashAndDA(t *testing.T) {
 	c := NewCache(nil, "")
 
 	c.setDAIncluded("hash1", 100, 1)
-	c.setSeen("hash1", 1)
 	c.setDAIncluded("hash2", 200, 2)
-	c.setSeen("hash2", 2)
 
 	assert.Equal(t, 2, c.daIncludedLen())
-	assert.True(t, c.isSeen("hash1"))
-	assert.True(t, c.isSeen("hash2"))
 
 	c.deleteAllForHeight(1)
+	c.setDAIncluded("hash1", 100, 1)
 
 	assert.Equal(t, 1, c.daIncludedLen())
-	assert.False(t, c.isSeen("hash1"))
-	assert.True(t, c.isSeen("hash2"))
 
 	_, ok := c.getDAIncludedByHeight(1)
 	assert.False(t, ok)

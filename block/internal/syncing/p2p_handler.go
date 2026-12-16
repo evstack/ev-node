@@ -122,7 +122,10 @@ func (h *P2PHandler) ProcessHeight(ctx context.Context, height uint64, heightInC
 	select {
 	case heightInCh <- event:
 	default:
-		h.cache.SetPendingEvent(event.Header.Height(), &event)
+		h.cache.SetPendingEvent(height, &event)
+		if height <= h.processedHeight.Load() {
+			h.cache.GetNextPendingEvent(height)
+		}
 	}
 
 	h.SetProcessedHeight(height)

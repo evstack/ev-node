@@ -30,12 +30,6 @@ func TestManager_HeaderDataOperations(t *testing.T) {
 	m, err := NewManager(cfg, st, zerolog.Nop())
 	require.NoError(t, err)
 
-	// seen & DA included flags
-	m.SetHeaderSeen("h1", 1)
-	m.SetDataSeen("d1", 1)
-	assert.True(t, m.IsHeaderSeen("h1"))
-	assert.True(t, m.IsDataSeen("d1"))
-
 	m.SetHeaderDAIncluded("h1", 10, 2)
 	m.SetDataDAIncluded("d1", 11, 2)
 	_, ok := m.GetHeaderDAIncludedByHeight(2)
@@ -410,37 +404,4 @@ func TestReplayStart(t *testing.T) {
 	put(pkgstore.GetHeightToDAHeightHeaderKey(2), 500)
 	check(2, 100)
 	check(1, 900)
-}
-
-func TestReplayBacklog(t *testing.T) {
-	ctx := t.Context()
-	st := testMemStore(t)
-	header, data := types.GetRandomBlock(1, 1, "test-chain")
-	batch, err := st.NewBatch(ctx)
-	require.NoError(t, err)
-	require.NoError(t, batch.SaveBlockData(header, data, &types.Signature{}))
-	require.NoError(t, batch.SetHeight(1))
-	require.NoError(t, batch.Commit())
-	m, err := NewManager(tempConfig(t), st, zerolog.Nop())
-	require.NoError(t, err)
-	check := func(want bool) {
-		t.Helper()
-		paused, err := m.ReplayBacklogged(ctx)
-		require.NoError(t, err)
-		require.Equal(t, want, paused)
-	}
-	m.SetHeaderDAIncluded(header.Hash().String(), 10, 1)
-	for h := uint64(2); h <= replayHighWatermark; h++ {
-		m.SetHeaderDAIncluded(HeightPlaceholderKey(HeaderDAIncludedPrefix, h), 11, h)
-	}
-	check(false)
-	m.SetDataDAIncluded("wrong", 12, 1)
-	check(false)
-	m.SetDataDAIncluded(data.DACommitment().String(), 12, 1)
-	check(true)
-	m.DeleteHeight(1)
-	m.SetHeaderDAIncluded(header.Hash().String(), 10, 1)
-	_, ok := m.GetHeaderDAIncludedByHeight(1)
-	require.False(t, ok)
-	check(false)
 }

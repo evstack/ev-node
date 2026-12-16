@@ -224,7 +224,7 @@ func (s *Syncer) Start(ctx context.Context) (err error) {
 			Client:        s.daClient,
 			Retriever:     s.daRetriever,
 			Logger:        s.logger,
-			EventSink:     s,
+			EventSink:     common.EventSinkFunc(s.pipeDAEvent),
 			Namespace:     s.daClient.GetHeaderNamespace(),
 			DataNamespace: s.daClient.GetDataNamespace(),
 			StartDAHeight: s.daRetrieverHeight.Load(),
@@ -422,6 +422,13 @@ func (s *Syncer) initializeState() error {
 		if err != nil {
 			return fmt.Errorf("determine DA replay start: %w", err)
 		}
+		if start < daHeight {
+			s.logger.Info().
+				Uint64("previous_da_start_height", daHeight).
+				Uint64("da_start_height", start).
+				Bool("from_genesis", start == s.genesis.DAStartHeight).
+				Msg("rewinding DA replay to recover inclusion evidence")
+		}
 		daHeight = start
 	}
 
@@ -581,7 +588,36 @@ func (s *Syncer) waitForGenesis() bool {
 	return true
 }
 
+const maxPendingEvents = 100
+
+var errPendingFull = errors.New("pending event queue full")
+
+// Retry in place because matching consumes headers, including ones from earlier DA heights.
+func (s *Syncer) pipeDAEvent(ctx context.Context, event common.DAHeightEvent) error {
+	for {
+		err := s.PipeEvent(ctx, event)
+		if !errors.Is(err, errPendingFull) {
+			return err
+		}
+		if !s.sleepOrDone(ctx, 10*time.Millisecond) {
+			return ctx.Err()
+		}
+	}
+}
+
+// PipeEvent admits events without blocking the caller.
 func (s *Syncer) PipeEvent(ctx context.Context, event common.DAHeightEvent) error {
+	next := s.getLastState().LastBlockHeight + 1
+	// Keep scanning across gaps when the missing block may be at a later DA height.
+	if event.Source == common.SourceDA && event.Header.Height() > next &&
+		s.cache.PendingEventsCount() >= maxPendingEvents &&
+		(len(s.heightInCh) > 0 || s.inFlight.Load() > 0 || s.cache.HasPendingEvent(next)) {
+		return errPendingFull
+	}
+	return s.enqueueEvent(ctx, event)
+}
+
+func (s *Syncer) enqueueEvent(ctx context.Context, event common.DAHeightEvent) error {
 	// Pending events are drained starting at the next uncommitted height.
 	height := event.Header.Height()
 	if height <= s.getLastState().LastBlockHeight {
@@ -865,12 +901,12 @@ func (s *Syncer) trySyncNextBlockWithState(ctx context.Context, event *common.DA
 		counter.Add(1)
 	}
 
-	// A duplicate can arrive while the block is being committed.
-	s.cache.GetNextPendingEvent(newState.LastBlockHeight)
-
 	if s.p2pHandler != nil {
 		s.p2pHandler.SetProcessedHeight(newState.LastBlockHeight)
 	}
+
+	// A duplicate can arrive while the block is being committed.
+	s.cache.GetNextPendingEvent(newState.LastBlockHeight)
 
 	s.removePendingDAData(event)
 
@@ -890,8 +926,8 @@ func (s *Syncer) releaseHeldDAEvents(ctx context.Context) {
 		return
 	}
 	for _, event := range releaser.releaseHeld(ctx) {
-		// On cancellation PipeEvent keeps the event as pending, so carry on.
-		_ = s.PipeEvent(ctx, event)
+		// The process loop cannot wait for itself to drain the queue.
+		_ = s.enqueueEvent(ctx, event)
 	}
 }
 
