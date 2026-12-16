@@ -24,7 +24,8 @@ const snapshotEntrySize = 16 // bytes per snapshotEntry
 
 // Cache tracks seen blocks and DA inclusion status.
 type Cache struct {
-	mu sync.RWMutex
+	mu        sync.RWMutex
+	finalized uint64
 
 	hashes       map[string]bool
 	daIncluded   map[string]uint64
@@ -107,6 +108,9 @@ func (c *Cache) getDAIncludedByHeightAndHash(blockHeight uint64, hash string) (u
 func (c *Cache) setDAIncluded(hash string, daHeight uint64, blockHeight uint64) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if blockHeight <= c.finalized {
+		return
+	}
 	if prev, ok := c.hashByHeight[blockHeight]; ok && prev != hash {
 		delete(c.daIncluded, prev)
 	}
@@ -140,6 +144,7 @@ func (c *Cache) setMaxDAHeight(daHeight uint64) {
 func (c *Cache) deleteAllForHeight(height uint64) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.finalized = max(c.finalized, height)
 	hash, ok := c.hashByHeight[height]
 	if !ok {
 		return

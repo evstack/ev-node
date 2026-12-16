@@ -417,6 +417,14 @@ func (s *Syncer) initializeState() error {
 		daHeight = max(daHeight, s.cache.DaHeight())
 	}
 
+	if s.daClient != nil && state.LastBlockHeight > 0 && s.config.DA.StartHeight == 0 {
+		start, err := cache.ReplayStart(s.ctx, s.store, state.LastBlockHeight, daHeight, s.genesis.DAStartHeight)
+		if err != nil {
+			return fmt.Errorf("determine DA replay start: %w", err)
+		}
+		daHeight = start
+	}
+
 	// dev mode for da start height
 	if startHeight := s.config.DA.StartHeight; startHeight > 0 {
 		s.logger.Info().
@@ -574,21 +582,22 @@ func (s *Syncer) waitForGenesis() bool {
 }
 
 func (s *Syncer) PipeEvent(ctx context.Context, event common.DAHeightEvent) error {
-	// Avoid sending already seen events to channel (would have been skipped in processHeightEvent anyway)
-	if s.cache.IsHeaderSeen(event.Header.Hash().String()) {
+	// Pending events are drained starting at the next uncommitted height.
+	height := event.Header.Height()
+	if height <= s.getLastState().LastBlockHeight {
 		return nil
 	}
 
 	select {
 	case s.heightInCh <- event:
 		return nil
-	case <-ctx.Done():
-		s.cache.SetPendingEvent(event.Header.Height(), &event)
-		return ctx.Err()
 	default:
-		s.cache.SetPendingEvent(event.Header.Height(), &event)
+		s.cache.SetPendingEvent(height, &event)
+		if height <= s.getLastState().LastBlockHeight {
+			s.cache.GetNextPendingEvent(height)
+		}
+		return ctx.Err()
 	}
-	return nil
 }
 
 func (s *Syncer) processHeightEvent(ctx context.Context, event *common.DAHeightEvent) {
@@ -609,7 +618,7 @@ func (s *Syncer) processHeightEvent(ctx context.Context, event *common.DAHeightE
 	}
 
 	// Skip if already processed
-	if height <= currentHeight || s.cache.IsHeaderSeen(headerHash) {
+	if height <= currentHeight {
 		s.removePendingDAData(event)
 		s.logger.Debug().
 			Uint64("height", height).
@@ -856,11 +865,8 @@ func (s *Syncer) trySyncNextBlockWithState(ctx context.Context, event *common.DA
 		counter.Add(1)
 	}
 
-	// Mark as seen
-	s.cache.SetHeaderSeen(headerHash, header.Height())
-	if !bytes.Equal(header.DataHash, common.DataHashForEmptyTxs) {
-		s.cache.SetDataSeen(data.DACommitment().String(), newState.LastBlockHeight)
-	}
+	// A duplicate can arrive while the block is being committed.
+	s.cache.GetNextPendingEvent(newState.LastBlockHeight)
 
 	if s.p2pHandler != nil {
 		s.p2pHandler.SetProcessedHeight(newState.LastBlockHeight)

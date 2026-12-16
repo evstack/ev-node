@@ -1,6 +1,7 @@
 package cache
 
 import (
+	"bytes"
 	"context"
 	"encoding/binary"
 	"fmt"
@@ -29,6 +30,7 @@ const (
 // and DA inclusion status.
 type CacheManager interface {
 	DaHeight() uint64
+	ReplayBacklogged(ctx context.Context) (bool, error)
 
 	// Header operations
 	IsHeaderSeen(hash string) bool
@@ -397,6 +399,9 @@ func (m *implementation) initDAHeightFromStore(ctx context.Context) {
 		return
 	}
 
+	m.headerCache.deleteAllForHeight(daIncludedHeight)
+	m.dataCache.deleteAllForHeight(daIncludedHeight)
+
 	if h, ok, err := getMetadataUint64(ctx, m.store, store.GetHeightToDAHeightHeaderKey(daIncludedHeight)); err != nil {
 		m.logger.Error().Err(err).Msg("failed to read header DA height from store")
 	} else if ok {
@@ -407,4 +412,63 @@ func (m *implementation) initDAHeightFromStore(ctx context.Context) {
 	} else if ok {
 		m.dataCache.setMaxDAHeight(h)
 	}
+}
+
+// ReplayStart includes the finalized batch when a follower has unfinalized
+// blocks. A later P2P hint or snapshot maximum can skip missing evidence.
+func ReplayStart(ctx context.Context, st store.Store, head, start, genesis uint64) (uint64, error) {
+	finalized, _, err := getMetadataUint64(ctx, st, store.DAIncludedHeightKey)
+	if err != nil || finalized >= head {
+		return start, err
+	}
+	if finalized == 0 {
+		return genesis, nil
+	}
+	for _, key := range []string{store.GetHeightToDAHeightHeaderKey(finalized), store.GetHeightToDAHeightDataKey(finalized)} {
+		h, ok, err := getMetadataUint64(ctx, st, key)
+		if err != nil {
+			return 0, err
+		}
+		if !ok {
+			return genesis, nil
+		}
+		start = min(start, h)
+	}
+	return max(genesis, start), nil
+}
+
+// HasInclusion checks both markers against the canonical block at height.
+func HasInclusion(c CacheManager, height uint64, header *types.SignedHeader, data *types.Data) bool {
+	if _, ok := c.GetHeaderDAIncludedByHeightAndHash(height, header.Hash().String()); !ok {
+		return false
+	}
+	commitment := data.DACommitment()
+	if bytes.Equal(commitment, common.DataHashForEmptyTxs) {
+		return true
+	}
+	_, ok := c.GetDataDAIncludedByHeightAndHash(height, commitment.String())
+	return ok
+}
+
+const replayHighWatermark = 65536
+
+// ReplayBacklogged pauses retrieval only while the inclusion loop can drain
+// the backlog. A missing header or data blob may be at a later DA height.
+func (m *implementation) ReplayBacklogged(ctx context.Context) (bool, error) {
+	if max(m.headerCache.daIncludedLen(), m.dataCache.daIncludedLen()) < replayHighWatermark {
+		return false, nil
+	}
+	finalized, _, err := getMetadataUint64(ctx, m.store, store.DAIncludedHeightKey)
+	if err != nil {
+		return false, err
+	}
+	next := finalized + 1
+	header, data, err := m.store.GetBlockData(ctx, next)
+	if isNotFound(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("load next unfinalized block %d: %w", next, err)
+	}
+	return HasInclusion(m, next, header, data), nil
 }

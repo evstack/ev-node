@@ -334,6 +334,10 @@ func TestManager_DaHeightAfterCacheClear(t *testing.T) {
 	m, err := NewManager(cfg, st, zerolog.Nop())
 	require.NoError(t, err)
 
+	m.SetHeaderDAIncluded(h1.Hash().String(), 150, 1)
+	_, ok := m.GetHeaderDAIncludedByHeight(1)
+	require.False(t, ok)
+
 	// DaHeight must reflect the finalized-tip DA height loaded from store
 	// metadata, not 0. The syncer uses this to seed daRetrieverHeight so the
 	// node does not re-scan DA from genesis after an operator-triggered clear.
@@ -384,4 +388,59 @@ func TestManager_DaHeightFromStoreOnRestore(t *testing.T) {
 	// there are no in-flight snapshot entries.
 	assert.Equal(t, uint64(205), m.DaHeight(),
 		"DaHeight should be seeded from finalized-tip HeightToDAHeight metadata on restore")
+}
+
+func TestReplayStart(t *testing.T) {
+	ctx := t.Context()
+	st := testMemStore(t)
+	put := func(key string, h uint64) {
+		require.NoError(t, st.SetMetadata(ctx, key, binary.LittleEndian.AppendUint64(nil, h)))
+	}
+	check := func(head, want uint64) {
+		t.Helper()
+		start, err := ReplayStart(ctx, st, head, 900, 10)
+		require.NoError(t, err)
+		require.Equal(t, want, start)
+	}
+	check(2, 10)
+	put(pkgstore.DAIncludedHeightKey, 1)
+	put(pkgstore.GetHeightToDAHeightHeaderKey(1), 101)
+	check(2, 10)
+	put(pkgstore.GetHeightToDAHeightDataKey(1), 100)
+	put(pkgstore.GetHeightToDAHeightHeaderKey(2), 500)
+	check(2, 100)
+	check(1, 900)
+}
+
+func TestReplayBacklog(t *testing.T) {
+	ctx := t.Context()
+	st := testMemStore(t)
+	header, data := types.GetRandomBlock(1, 1, "test-chain")
+	batch, err := st.NewBatch(ctx)
+	require.NoError(t, err)
+	require.NoError(t, batch.SaveBlockData(header, data, &types.Signature{}))
+	require.NoError(t, batch.SetHeight(1))
+	require.NoError(t, batch.Commit())
+	m, err := NewManager(tempConfig(t), st, zerolog.Nop())
+	require.NoError(t, err)
+	check := func(want bool) {
+		t.Helper()
+		paused, err := m.ReplayBacklogged(ctx)
+		require.NoError(t, err)
+		require.Equal(t, want, paused)
+	}
+	m.SetHeaderDAIncluded(header.Hash().String(), 10, 1)
+	for h := uint64(2); h <= replayHighWatermark; h++ {
+		m.SetHeaderDAIncluded(HeightPlaceholderKey(HeaderDAIncludedPrefix, h), 11, h)
+	}
+	check(false)
+	m.SetDataDAIncluded("wrong", 12, 1)
+	check(false)
+	m.SetDataDAIncluded(data.DACommitment().String(), 12, 1)
+	check(true)
+	m.DeleteHeight(1)
+	m.SetHeaderDAIncluded(header.Hash().String(), 10, 1)
+	_, ok := m.GetHeaderDAIncludedByHeight(1)
+	require.False(t, ok)
+	check(false)
 }

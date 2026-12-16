@@ -2171,3 +2171,21 @@ func TestSyncer_Stop_DrainWorksWithoutCriticalError(t *testing.T) {
 		mockExec.AssertExpectations(t)
 	})
 }
+
+func TestPipeEventHistoricalReplay(t *testing.T) {
+	st := store.New(dssync.MutexWrap(datastore.NewMapDatastore()))
+	cm, err := cache.NewManager(config.DefaultConfig(), st, zerolog.Nop())
+	require.NoError(t, err)
+	s := &Syncer{cache: cm, lastState: &atomic.Pointer[types.State]{}, heightInCh: make(chan common.DAHeightEvent, 1)}
+	s.SetLastState(types.State{LastBlockHeight: 1000})
+	for h := uint64(1); h <= 1000; h++ {
+		header := &types.SignedHeader{Header: types.Header{BaseHeader: types.BaseHeader{Height: h}}}
+		require.NoError(t, s.PipeEvent(t.Context(), common.DAHeightEvent{Header: header, Source: common.SourceDA}))
+	}
+	require.Zero(t, cm.PendingEventsCount())
+	require.Empty(t, s.heightInCh)
+	next := &types.SignedHeader{Header: types.Header{BaseHeader: types.BaseHeader{Height: 1001}}}
+	require.NoError(t, s.PipeEvent(t.Context(), common.DAHeightEvent{Header: next, Source: common.SourceDA}))
+	require.Len(t, s.heightInCh, 1)
+	require.Same(t, next, (<-s.heightInCh).Header)
+}

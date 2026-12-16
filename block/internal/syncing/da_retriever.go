@@ -129,6 +129,11 @@ func (r *daRetriever) setSignatureProvider(provider types.SyncNodeSignatureBytes
 // RetrieveFromDA retrieves blocks from the specified DA height and returns height events
 func (r *daRetriever) RetrieveFromDA(ctx context.Context, daHeight uint64) ([]common.DAHeightEvent, error) {
 	r.logger.Debug().Uint64("da_height", daHeight).Msg("retrieving from DA")
+	if paused, err := r.cache.ReplayBacklogged(ctx); err != nil {
+		return nil, err
+	} else if paused {
+		return nil, errors.New("waiting for DA inclusion backlog to drain")
+	}
 	blobsResp, err := r.fetchBlobs(ctx, daHeight)
 	if errors.Is(err, datypes.ErrBlobNotFound) {
 		// Held candidates may have become valid since the last blob arrived,
@@ -226,6 +231,9 @@ func (r *daRetriever) validateBlobResponse(res datypes.ResultRetrieve, daHeight 
 // ProcessBlobs processes raw blob bytes to extract headers and data and returns height events.
 // This is the public interface used by the DAFollower for inline subscription processing.
 func (r *daRetriever) ProcessBlobs(ctx context.Context, blobs [][]byte, daHeight uint64) []common.DAHeightEvent {
+	if paused, err := r.cache.ReplayBacklogged(ctx); err != nil || paused {
+		return nil
+	}
 	return r.processBlobs(ctx, blobs, daHeight)
 }
 
