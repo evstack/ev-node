@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797428286617,
+  "lastUpdate": 1797428289460,
   "repoUrl": "https://github.com/evstack/ev-node",
   "entries": {
     "EVM Contract Roundtrip": [
@@ -914,6 +914,102 @@ window.BENCHMARK_DATA = {
             "value": 55,
             "unit": "allocs/op",
             "extra": "27337 times\n4 procs"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "27022259+auricom@users.noreply.github.com",
+            "name": "auricom",
+            "username": "auricom"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "065d488d5c27db4bf65eaf5ac4082c256985d457",
+          "message": "chore: remove rust client crates (#3546)\n\nThe ev-types and ev-client crates have no known users, and keeping them\nrequires Rust CI, a crates.io publish workflow, and generated proto code\nin sync with the Go side.\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-16T13:08:51Z",
+          "tree_id": "5c64a488f29803bc63030e6b4f33ded7f51ec2d6",
+          "url": "https://github.com/evstack/ev-node/commit/065d488d5c27db4bf65eaf5ac4082c256985d457"
+        },
+        "date": 1797428288836,
+        "tool": "go",
+        "benches": [
+          {
+            "name": "BenchmarkProduceBlock/empty_batch",
+            "value": 25320,
+            "unit": "ns/op\t    5091 B/op\t      51 allocs/op",
+            "extra": "47940 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkProduceBlock/empty_batch - ns/op",
+            "value": 25320,
+            "unit": "ns/op",
+            "extra": "47940 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkProduceBlock/empty_batch - B/op",
+            "value": 5091,
+            "unit": "B/op",
+            "extra": "47940 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkProduceBlock/empty_batch - allocs/op",
+            "value": 51,
+            "unit": "allocs/op",
+            "extra": "47940 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkProduceBlock/single_tx",
+            "value": 25588,
+            "unit": "ns/op\t    5245 B/op\t      55 allocs/op",
+            "extra": "47347 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkProduceBlock/single_tx - ns/op",
+            "value": 25588,
+            "unit": "ns/op",
+            "extra": "47347 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkProduceBlock/single_tx - B/op",
+            "value": 5245,
+            "unit": "B/op",
+            "extra": "47347 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkProduceBlock/single_tx - allocs/op",
+            "value": 55,
+            "unit": "allocs/op",
+            "extra": "47347 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkProduceBlock/100_txs",
+            "value": 29921,
+            "unit": "ns/op\t   10087 B/op\t      55 allocs/op",
+            "extra": "39931 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkProduceBlock/100_txs - ns/op",
+            "value": 29921,
+            "unit": "ns/op",
+            "extra": "39931 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkProduceBlock/100_txs - B/op",
+            "value": 10087,
+            "unit": "B/op",
+            "extra": "39931 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkProduceBlock/100_txs - allocs/op",
+            "value": 55,
+            "unit": "allocs/op",
+            "extra": "39931 times\n4 procs"
           }
         ]
       }
