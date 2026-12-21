@@ -131,3 +131,22 @@ func commentPrecedesKey(yaml, comment, key string) bool {
 	}
 	return false
 }
+
+// TestSaveAsYamlNilPointerSection ensures that a nil pointer-to-struct section
+// (e.g. instrumentation) does not register comment paths for its children,
+// which would point below a null YAML node and make SaveAsYaml fail.
+func TestSaveAsYamlNilPointerSection(t *testing.T) {
+	dir := t.TempDir()
+	cfg := DefaultConfig()
+	cfg.RootDir = dir
+	cfg.Instrumentation = nil
+
+	require.NoError(t, cfg.SaveAsYaml())
+
+	data, err := os.ReadFile(cfg.ConfigPath())
+	require.NoError(t, err)
+	out := string(data)
+
+	require.Contains(t, out, "instrumentation: null")
+	require.NotContains(t, out, "Enable Prometheus metrics")
+}

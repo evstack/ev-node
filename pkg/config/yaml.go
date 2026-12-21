@@ -46,10 +46,14 @@ func (c *Config) SaveAsYaml() error {
 		}
 	}
 
-	// helper function to process struct fields recursively
-	var processFields func(t reflect.Type, prefix string)
-	processFields = func(t reflect.Type, prefix string) {
-		for field := range t.Fields() {
+	// helper function to process struct fields recursively. It walks the
+	// actual config value so that nil pointer sections (which marshal to
+	// `null`) do not register comment paths for their children.
+	var processFields func(v reflect.Value, prefix string)
+	processFields = func(v reflect.Value, prefix string) {
+		t := v.Type()
+		for i := range t.NumField() {
+			field := t.Field(i)
 			// Skip unexported fields
 			if !field.IsExported() {
 				continue
@@ -65,14 +69,22 @@ func (c *Config) SaveAsYaml() error {
 
 			// Follow pointers so that pointer-to-struct config sections
 			// (e.g. the optional instrumentation config) are traversed too.
-			fieldType := field.Type
-			if fieldType.Kind() == reflect.Pointer {
-				fieldType = fieldType.Elem()
+			// A nil pointer has no children in the YAML output.
+			fieldVal := v.Field(i)
+			isNilPtr := false
+			if fieldVal.Kind() == reflect.Pointer {
+				if fieldVal.IsNil() {
+					isNilPtr = true
+				} else {
+					fieldVal = fieldVal.Elem()
+				}
 			}
 
 			// Handle embedded structs
-			if fieldType.Kind() == reflect.Struct && field.Anonymous {
-				processFields(fieldType, prefix)
+			if field.Anonymous {
+				if !isNilPtr && fieldVal.Kind() == reflect.Struct {
+					processFields(fieldVal, prefix)
+				}
 				continue
 			}
 
@@ -89,14 +101,14 @@ func (c *Config) SaveAsYaml() error {
 
 			// Process nested structs (non-anonymous), preserving the full
 			// dotted path so nested comments map to the correct YAML node.
-			if fieldType.Kind() == reflect.Struct && !field.Anonymous {
-				processFields(fieldType, fieldPath)
+			if !isNilPtr && fieldVal.Kind() == reflect.Struct {
+				processFields(fieldVal, fieldPath)
 			}
 		}
 	}
 
 	// process structs fields and comments
-	processFields(reflect.TypeFor[Config](), "")
+	processFields(reflect.ValueOf(c).Elem(), "")
 
 	data, err := yaml.MarshalWithOptions(c, yaml.WithComment(yamlCommentMap))
 	if err != nil {
