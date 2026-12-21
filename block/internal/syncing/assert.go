@@ -4,11 +4,10 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/evstack/ev-node/pkg/genesis"
 	"github.com/evstack/ev-node/types"
 )
 
-func assertValidSignedData(signedData *types.SignedData, genesis genesis.Genesis) error {
+func assertValidSignedData(signedData *types.SignedData) error {
 	if signedData == nil || signedData.Txs == nil {
 		return errors.New("empty signed data")
 	}

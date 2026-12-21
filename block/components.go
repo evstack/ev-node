@@ -133,8 +133,10 @@ func (bc *Components) Stop() error {
 }
 
 // NewSyncComponents creates components for a non-aggregator full node that can only sync blocks.
-// Non-aggregator full nodes can sync from P2P and DA but cannot produce blocks or submit to DA.
-// They have more sync capabilities than light nodes but no block production. No signer required.
+// Non-aggregator full nodes can sync from P2P and DA but cannot produce blocks.
+// They have more sync capabilities than light nodes but no block production.
+// signer is optional: a proposer demoted by a rotation passes its own so it
+// keeps posting the blocks it produced but did not get onto DA.
 func NewSyncComponents(
 	config config.Config,
 	genesis genesis.Genesis,
@@ -149,6 +151,7 @@ func NewSyncComponents(
 	metrics *Metrics,
 	blockOpts BlockOptions,
 	raftNode common.RaftNode,
+	signer signer.Signer,
 ) (*Components, error) {
 	newCacheManager := cache.NewManager
 	if daClient == nil {
@@ -190,7 +193,7 @@ func NewSyncComponents(
 
 	var submitter *submitting.Submitter
 	if daClient != nil {
-		// Create submitter for DA-enabled sync nodes (no signer, only DA inclusion processing).
+		// DA inclusion processing, and submission of this node's own blocks if it has a signer.
 		var daSubmitter submitting.DASubmitterAPI = submitting.NewDASubmitter(daClient, config, genesis, blockOpts, metrics, logger, headerDAHintAppender, dataDAHintAppender)
 		if config.Instrumentation.IsTracingEnabled() {
 			daSubmitter = submitting.WithTracingDASubmitter(daSubmitter)
@@ -204,7 +207,7 @@ func NewSyncComponents(
 			genesis,
 			daSubmitter,
 			nil, // No sequencer for sync nodes
-			nil, // No signer for sync nodes
+			signer,
 			logger,
 			errorCh,
 		)

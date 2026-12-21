@@ -41,6 +41,13 @@ func TestDAFollower_HandleEvent(t *testing.T) {
 			expectedError: "skip inline: no complete events",
 		},
 		{
+			name:          "error_only_events_from_earlier_heights",
+			isInline:      true,
+			blobs:         [][]byte{[]byte("blob")},
+			mockEvents:    []common.DAHeightEvent{{DaHeight: 99}},
+			expectedError: "skip inline: no complete events",
+		},
+		{
 			name:          "error_pipe_fails",
 			isInline:      true,
 			blobs:         [][]byte{[]byte("blob")},
@@ -87,9 +94,9 @@ func TestDAFollower_HandleEvent(t *testing.T) {
 				assert.Contains(t, err.Error(), tt.expectedError)
 			} else {
 				require.NoError(t, err)
-				if tt.isInline && len(tt.blobs) > 0 {
-					assert.Len(t, pipedEvents, len(tt.mockEvents))
-				}
+			}
+			if tt.isInline && len(tt.blobs) > 0 {
+				assert.Len(t, pipedEvents, len(tt.mockEvents))
 			}
 		})
 	}

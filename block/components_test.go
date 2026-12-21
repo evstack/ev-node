@@ -121,6 +121,7 @@ func TestNewSyncComponents_Creation(t *testing.T) {
 		NopMetrics(),
 		DefaultBlockOptions(),
 		nil,
+		nil,
 	)
 
 	require.NoError(t, err)
@@ -131,6 +132,74 @@ func TestNewSyncComponents_Creation(t *testing.T) {
 	assert.NotNil(t, components.Pruner)
 	assert.NotNil(t, components.errorCh)
 	assert.Nil(t, components.Executor) // Sync nodes don't have executors
+}
+
+// A proposer demoted by a rotation runs as a sync node. Given its signer, it
+// keeps posting the blocks it produced that are not yet on DA.
+func TestNewSyncComponents_WithSignerPostsOwnBlocks(t *testing.T) {
+	ctx := t.Context()
+	memStore := store.New(sync.MutexWrap(datastore.NewMapDatastore()))
+
+	priv, _, err := crypto.GenerateEd25519Key(crand.Reader)
+	require.NoError(t, err)
+	signer, err := noop.NewNoopSigner(priv)
+	require.NoError(t, err)
+	addr, err := signer.GetAddress()
+	require.NoError(t, err)
+	pub, err := signer.GetPublic()
+	require.NoError(t, err)
+
+	gen := genesis.Genesis{ChainID: "test-chain", InitialHeight: 1, StartTime: time.Now(), ProposerAddress: addr}
+	header := &types.SignedHeader{
+		Header: types.Header{BaseHeader: types.BaseHeader{ChainID: gen.ChainID, Height: 1, Time: uint64(time.Now().UnixNano())}, ProposerAddress: addr},
+		Signer: types.Signer{PubKey: pub, Address: addr},
+	}
+	data := &types.Data{Metadata: &types.Metadata{ChainID: gen.ChainID, Height: 1}, Txs: types.Txs{types.Tx("tx")}}
+	batch, err := memStore.NewBatch(ctx)
+	require.NoError(t, err)
+	require.NoError(t, batch.SaveBlockData(header, data, &types.Signature{}))
+	require.NoError(t, batch.SetHeight(1))
+	require.NoError(t, batch.Commit())
+
+	cfg := config.DefaultConfig()
+	cfg.DA.BlockTime.Duration = 100 * time.Millisecond
+	daClient := testmocks.NewMockClient(t)
+	daClient.On("GetHeaderNamespace").Return(datypes.NamespaceFromString("ns").Bytes()).Maybe()
+	daClient.On("GetDataNamespace").Return(datypes.NamespaceFromString("data-ns").Bytes()).Maybe()
+	daClient.On("GetForcedInclusionNamespace").Return([]byte(nil)).Maybe()
+	daClient.On("HasForcedInclusionNamespace").Return(false).Maybe()
+	submitted := make(chan struct{}, 2)
+	daClient.On("Submit", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).
+		Run(func(mock.Arguments) { submitted <- struct{}{} }).
+		Return(datypes.ResultSubmit{BaseResult: datypes.BaseResult{Code: datypes.StatusSuccess, SubmittedCount: 1, Height: 1}})
+
+	components, err := NewSyncComponents(
+		cfg,
+		gen,
+		memStore,
+		testmocks.NewMockExecutor(t),
+		daClient,
+		extmocks.NewMockStore[*types.P2PSignedHeader](t),
+		extmocks.NewMockStore[*types.P2PData](t),
+		noopDAHintAppender{},
+		noopDAHintAppender{},
+		zerolog.Nop(),
+		NopMetrics(),
+		DefaultBlockOptions(),
+		nil,
+		signer,
+	)
+	require.NoError(t, err)
+	require.NoError(t, components.Submitter.Start(ctx))
+	t.Cleanup(func() { _ = components.Submitter.Stop() })
+
+	for range 2 { // header and data
+		select {
+		case <-submitted:
+		case <-time.After(5 * time.Second):
+			t.Fatal("sync node with a signer did not post its own block")
+		}
+	}
 }
 
 func TestNewSyncComponents_WithoutDA(t *testing.T) {
@@ -158,6 +227,7 @@ func TestNewSyncComponents_WithoutDA(t *testing.T) {
 		zerolog.Nop(),
 		NopMetrics(),
 		DefaultBlockOptions(),
+		nil,
 		nil,
 	)
 
@@ -211,6 +281,7 @@ func TestNewSyncComponents_WithoutDADoesNotRestoreDAInclusionCache(t *testing.T)
 		zerolog.Nop(),
 		NopMetrics(),
 		DefaultBlockOptions(),
+		nil,
 		nil,
 	)
 	require.NoError(t, err)

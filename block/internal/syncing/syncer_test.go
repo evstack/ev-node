@@ -215,7 +215,7 @@ func TestSyncer_ValidateBlock_UsesStateNextProposer(t *testing.T) {
 	require.Contains(t, err.Error(), "unexpected proposer")
 }
 
-func TestSyncer_ExpectedProposerForHeight_OnlyNextHeight(t *testing.T) {
+func TestSyncer_ExpectedProposerForHeight_OnlyFutureHeights(t *testing.T) {
 	addr, _, _ := buildSyncTestSigner(t)
 	s := &Syncer{lastState: &atomic.Pointer[types.State]{}}
 	s.SetLastState(types.State{
@@ -227,7 +227,11 @@ func TestSyncer_ExpectedProposerForHeight_OnlyNextHeight(t *testing.T) {
 	require.True(t, ok)
 	require.Equal(t, addr, got)
 
-	_, ok = s.expectedProposerForHeight(6)
+	got, ok = s.expectedProposerForHeight(6)
+	require.True(t, ok)
+	require.Equal(t, addr, got)
+
+	_, ok = s.expectedProposerForHeight(4)
 	require.False(t, ok)
 }
 
@@ -602,24 +606,76 @@ func TestProcessHeightEvent_SyncsAndUpdatesState(t *testing.T) {
 	lastState := s.getLastState()
 	data := makeData(gen.ChainID, 1, 0)
 	_, hdr := makeSignedHeaderBytes(t, gen.ChainID, 1, addr, pub, signer, lastState.AppHash, data, nil)
-	daRetriever := &daRetriever{pendingData: map[uint64]*types.Data{1: data}}
+	daRetriever := &daRetriever{pendingData: map[uint64][]pendingData{1: {{data: data}}}}
 	s.daRetriever = daRetriever
 
 	// Expect ExecuteTxs call for height 1
 	mockExec.EXPECT().ExecuteTxs(mock.Anything, mock.Anything, uint64(1), mock.Anything, lastState.AppHash).
 		Return([]byte("app1"), nil).Once()
 
-	evt := common.DAHeightEvent{Header: hdr, Data: data, Source: common.SourceDA, DaHeight: 1}
+	s.cache.SetPendingEvent(1, &common.DAHeightEvent{Header: hdr, Data: data, Source: common.SourceDA, DaHeight: 1})
+	evt := common.DAHeightEvent{Header: hdr, Data: data, Source: common.SourceP2P}
 	s.processHeightEvent(t.Context(), &evt)
 
 	requireEmptyChan(t, errChan)
-	require.NotContains(t, daRetriever.pendingData, uint64(1), "accepted DA data should be removed from the retriever pending data")
+	require.NotContains(t, daRetriever.pendingData, uint64(1), "pending DA duplicate should be removed from the retriever pending data")
 	h, err := st.Height(t.Context())
 	require.NoError(t, err)
 	assert.Equal(t, uint64(1), h)
 	st1, err := st.GetState(t.Context())
 	require.NoError(t, err)
 	assert.Equal(t, uint64(1), st1.LastBlockHeight)
+}
+
+func TestProcessHeightEvent_ReleasesHeldDABlockWhenRotationIsApplied(t *testing.T) {
+	st := store.New(dssync.MutexWrap(datastore.NewMapDatastore()))
+	cm, err := cache.NewManager(config.DefaultConfig(), st, zerolog.Nop())
+	require.NoError(t, err)
+
+	oldAddr, oldPub, oldSigner := buildSyncTestSigner(t)
+	newAddr, newPub, newSigner := buildSyncTestSigner(t)
+	gen := genesis.Genesis{ChainID: "tchain", InitialHeight: 1, StartTime: time.Now().Add(-time.Second), ProposerAddress: oldAddr}
+
+	mockExec := testmocks.NewMockExecutor(t)
+	mockExec.EXPECT().InitChain(mock.Anything, mock.Anything, uint64(1), "tchain").Return([]byte("app0"), nil).Once()
+	mockHeaderStore := extmocks.NewMockStore[*types.P2PSignedHeader](t)
+	mockHeaderStore.EXPECT().Height().Return(uint64(0)).Maybe()
+	mockDataStore := extmocks.NewMockStore[*types.P2PData](t)
+	mockDataStore.EXPECT().Height().Return(uint64(0)).Maybe()
+
+	errChan := make(chan error, 1)
+	s := NewSyncer(st, mockExec, nil, cm, common.NopMetrics(), config.DefaultConfig(), gen,
+		mockHeaderStore, mockDataStore, zerolog.Nop(), common.DefaultBlockOptions(), errChan, nil)
+	require.NoError(t, s.initializeState())
+	s.ctx = t.Context()
+
+	r := newTestDARetriever(t, nil, config.DefaultConfig(), gen)
+	r.setExpectedProposerProvider(s.expectedProposerForHeight)
+	r.setSyncedHeaderProvider(s.syncedHeader)
+	s.daRetriever = r
+
+	// The new proposer's block lands on DA before the rotation block is applied.
+	nextDataBin, nextData := makeSignedDataBytes(t, gen.ChainID, 2, newAddr, newPub, newSigner, 1)
+	nextHeaderBin, nextHeader := makeSignedHeaderBytes(t, gen.ChainID, 2, newAddr, newPub, newSigner, nil, &nextData.Data, nil)
+	require.Empty(t, r.processBlobs(t.Context(), [][]byte{nextHeaderBin, nextDataBin}, 7))
+
+	lastState := s.getLastState()
+	data := makeData(gen.ChainID, 1, 0)
+	_, hdr := makeSignedHeaderBytes(t, gen.ChainID, 1, oldAddr, oldPub, oldSigner, lastState.AppHash, data, nil)
+	mockExec.EXPECT().ExecuteTxs(mock.Anything, mock.Anything, uint64(1), mock.Anything, lastState.AppHash).
+		Return(execution.ExecuteResult{UpdatedStateRoot: []byte("app1"), NextProposerAddress: newAddr}, nil).Once()
+
+	s.processHeightEvent(t.Context(), &common.DAHeightEvent{Header: hdr, Data: data, Source: common.SourceDA, DaHeight: 6})
+	requireEmptyChan(t, errChan)
+	require.Equal(t, newAddr, s.getLastState().NextProposerAddress)
+
+	select {
+	case event := <-s.heightInCh:
+		require.Equal(t, nextHeader.Hash().String(), event.Header.Hash().String())
+		require.Equal(t, uint64(7), event.DaHeight)
+	default:
+		t.Fatal("held block was not released after the rotation was applied")
+	}
 }
 
 func TestProcessHeightEvent_AlreadyProcessedDADataDoesNotAccumulate(t *testing.T) {
@@ -1440,7 +1496,7 @@ func TestSyncer_InitializeState_CallsReplayer(t *testing.T) {
 		ChainID:       "test-chain",
 		InitialHeight: 1,
 		StartTime:     time.Now().UTC(),
-		DAStartHeight: 0,
+		DAStartHeight: 2,
 	}
 
 	// Setup state in store
@@ -1457,6 +1513,8 @@ func TestSyncer_InitializeState_CallsReplayer(t *testing.T) {
 		nil,
 	)
 
+	mockStore.EXPECT().GetMetadata(mock.Anything, store.DAIncludedHeightKey).Return([]byte{1}, nil)
+
 	// Mock Batch operations
 	mockBatch := testmocks.NewMockBatch(t)
 	mockBatch.Test(t)
@@ -1470,6 +1528,7 @@ func TestSyncer_InitializeState_CallsReplayer(t *testing.T) {
 
 	syncer := &Syncer{
 		store:             mockStore,
+		daClient:          testmocks.NewMockClient(t),
 		exec:              mockExec,
 		genesis:           gen,
 		lastState:         &atomic.Pointer[types.State]{},
@@ -1482,6 +1541,8 @@ func TestSyncer_InitializeState_CallsReplayer(t *testing.T) {
 	// Initialize state - this should call Replayer
 	err = syncer.initializeState()
 	require.NoError(t, err)
+
+	require.Equal(t, gen.DAStartHeight, syncer.daRetrieverHeight.Load())
 
 	// Verify state was initialized correctly
 	state := syncer.getLastState()
@@ -2115,4 +2176,51 @@ func TestSyncer_Stop_DrainWorksWithoutCriticalError(t *testing.T) {
 		// Verify ExecuteTxs was actually called during drain
 		mockExec.AssertExpectations(t)
 	})
+}
+
+func TestPipeEventHistoricalReplay(t *testing.T) {
+	st := store.New(dssync.MutexWrap(datastore.NewMapDatastore()))
+	cm, err := cache.NewManager(config.DefaultConfig(), st, zerolog.Nop())
+	require.NoError(t, err)
+	s := &Syncer{cache: cm, lastState: &atomic.Pointer[types.State]{}, heightInCh: make(chan common.DAHeightEvent, 1)}
+	r := &daRetriever{pendingData: map[uint64][]pendingData{1000: {{data: makeData("c", 1000, 1)}}}}
+	s.daRetriever = r
+	s.SetLastState(types.State{LastBlockHeight: 1000})
+	for h := uint64(1); h <= 1000; h++ {
+		header := &types.SignedHeader{Header: types.Header{BaseHeader: types.BaseHeader{Height: h}}}
+		require.NoError(t, s.PipeEvent(t.Context(), common.DAHeightEvent{Header: header, Source: common.SourceDA}))
+	}
+	require.Empty(t, r.pendingData)
+	require.Zero(t, cm.PendingEventsCount())
+	require.Empty(t, s.heightInCh)
+	next := &types.SignedHeader{Header: types.Header{BaseHeader: types.BaseHeader{Height: 1001}}}
+	require.NoError(t, s.PipeEvent(t.Context(), common.DAHeightEvent{Header: next, Source: common.SourceDA}))
+	require.Len(t, s.heightInCh, 1)
+	require.Same(t, next, (<-s.heightInCh).Header)
+
+	event := func(height uint64) common.DAHeightEvent {
+		header := &types.SignedHeader{Header: types.Header{BaseHeader: types.BaseHeader{Height: height}}}
+		return common.DAHeightEvent{Header: header, Source: common.SourceDA}
+	}
+	pipe := func(height uint64) error {
+		return s.PipeEvent(t.Context(), event(height))
+	}
+	require.NoError(t, pipe(1001))
+	for h := uint64(1002); h < 1002+maxPendingEvents; h++ {
+		require.NoError(t, pipe(h))
+	}
+	require.ErrorIs(t, pipe(1002+maxPendingEvents), errPendingFull)
+	require.Equal(t, maxPendingEvents, cm.PendingEventsCount())
+	<-s.heightInCh
+	s.SetLastState(types.State{LastBlockHeight: 1001})
+	require.ErrorIs(t, pipe(1002+maxPendingEvents), errPendingFull)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	require.ErrorIs(t, s.pipeDAEvent(ctx, event(1002+maxPendingEvents)), context.Canceled)
+
+	require.NotNil(t, cm.GetNextPendingEvent(1002))
+	require.NoError(t, pipe(1002+maxPendingEvents))
+	<-s.heightInCh
+	require.NoError(t, pipe(1003+maxPendingEvents))
+	require.NoError(t, pipe(1002))
 }

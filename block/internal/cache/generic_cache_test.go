@@ -162,6 +162,29 @@ func TestCache_RestoreFromStore_PlaceholderOverwrittenByRealHash(t *testing.T) {
 	assert.Equal(t, uint64(99), daH2)
 }
 
+func TestCache_getDAIncludedByHeightAndHash(t *testing.T) {
+	st := testMemStore(t)
+	writeSnapshot(t, st, "hdr/", []snapshotEntry{{blockHeight: 3, daHeight: 99}})
+	c := NewCache(st, "hdr/")
+	require.NoError(t, c.RestoreFromStore(context.Background(), 0))
+
+	daH, ok := c.getDAIncludedByHeightAndHash(3, "anyHash")
+	require.True(t, ok, "a restored placeholder stands in for any hash")
+	assert.Equal(t, uint64(99), daH)
+
+	c.setDAIncluded("hashA", 100, 4)
+	daH, ok = c.getDAIncludedByHeightAndHash(4, "hashA")
+	require.True(t, ok)
+	assert.Equal(t, uint64(100), daH)
+
+	_, ok = c.getDAIncludedByHeightAndHash(4, "hashB")
+	assert.False(t, ok, "a marker for another block at the same height")
+
+	c.removeDAIncluded("hashA")
+	_, ok = c.getDAIncludedByHeightAndHash(4, "hashA")
+	assert.False(t, ok)
+}
+
 // TestCache_RestoreFromStore_RoundTrip verifies that SaveToStore persists a
 // snapshot that a freshly-constructed cache can fully recover.
 func TestCache_RestoreFromStore_RoundTrip(t *testing.T) {
@@ -232,10 +255,6 @@ func TestCache_RestoreFromStore_SkipsFinalizedEntries(t *testing.T) {
 func TestCache_BasicOperations(t *testing.T) {
 	c := NewCache(nil, "")
 
-	assert.False(t, c.isSeen("hash1"))
-	c.setSeen("hash1", 1)
-	assert.True(t, c.isSeen("hash1"))
-
 	_, ok := c.getDAIncluded("hash2")
 	assert.False(t, ok)
 	c.setDAIncluded("hash2", 100, 2)
@@ -245,18 +264,6 @@ func TestCache_BasicOperations(t *testing.T) {
 	c.removeDAIncluded("hash2")
 	_, ok = c.getDAIncluded("hash2")
 	assert.False(t, ok)
-}
-
-func TestCache_DeleteAllForHeight(t *testing.T) {
-	c := NewCache(nil, "")
-
-	c.setSeen("hash1", 1)
-	c.setSeen("hash2", 2)
-
-	c.deleteAllForHeight(1)
-
-	assert.False(t, c.isSeen("hash1"))
-	assert.True(t, c.isSeen("hash2"))
 }
 
 func TestCache_WithNilStore(t *testing.T) {
@@ -406,19 +413,14 @@ func TestCache_DeleteAllForHeight_CleansHashAndDA(t *testing.T) {
 	c := NewCache(nil, "")
 
 	c.setDAIncluded("hash1", 100, 1)
-	c.setSeen("hash1", 1)
 	c.setDAIncluded("hash2", 200, 2)
-	c.setSeen("hash2", 2)
 
 	assert.Equal(t, 2, c.daIncludedLen())
-	assert.True(t, c.isSeen("hash1"))
-	assert.True(t, c.isSeen("hash2"))
 
 	c.deleteAllForHeight(1)
+	c.setDAIncluded("hash1", 100, 1)
 
 	assert.Equal(t, 1, c.daIncludedLen())
-	assert.False(t, c.isSeen("hash1"))
-	assert.True(t, c.isSeen("hash2"))
 
 	_, ok := c.getDAIncludedByHeight(1)
 	assert.False(t, ok)

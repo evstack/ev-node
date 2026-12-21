@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/celestiaorg/go-header"
+	ds "github.com/ipfs/go-datastore"
 	"github.com/rs/zerolog"
 
 	"github.com/evstack/ev-node/block/internal/cache"
@@ -185,6 +186,8 @@ func (s *Syncer) Start(ctx context.Context) (err error) {
 		// Initialize DA-specific handlers only when DA is configured.
 		daRetriever := NewDARetriever(s.daClient, s.cache, s.genesis, s.logger)
 		daRetriever.setExpectedProposerProvider(s.expectedProposerForHeight)
+		daRetriever.setSyncedHeaderProvider(s.syncedHeader)
+		daRetriever.setSignatureProvider(s.options.SyncNodeSignatureBytesProvider)
 		s.daRetriever = daRetriever
 		if s.config.Instrumentation.IsTracingEnabled() {
 			s.daRetriever = WithTracingDARetriever(s.daRetriever)
@@ -221,7 +224,7 @@ func (s *Syncer) Start(ctx context.Context) (err error) {
 			Client:        s.daClient,
 			Retriever:     s.daRetriever,
 			Logger:        s.logger,
-			EventSink:     s,
+			EventSink:     common.EventSinkFunc(s.pipeDAEvent),
 			Namespace:     s.daClient.GetHeaderNamespace(),
 			DataNamespace: s.daClient.GetDataNamespace(),
 			StartDAHeight: s.daRetrieverHeight.Load(),
@@ -309,12 +312,30 @@ func (s *Syncer) SetLastState(state types.State) {
 	s.lastState.Store(&state)
 }
 
+// expectedProposerForHeight predicts the proposer of a height that is not
+// synced yet. The prediction is wrong for heights past a proposer rotation
+// that has not been applied; it corrects itself once the rotation block is.
 func (s *Syncer) expectedProposerForHeight(height uint64) ([]byte, bool) {
 	state := s.getLastState()
-	if height != state.LastBlockHeight+1 || len(state.NextProposerAddress) == 0 {
+	if height <= state.LastBlockHeight || len(state.NextProposerAddress) == 0 {
 		return nil, false
 	}
 	return state.NextProposerAddress, true
+}
+
+func (s *Syncer) syncedHeader(height uint64) (*types.SignedHeader, bool, error) {
+	if height > s.getLastState().LastBlockHeight {
+		return nil, false, nil
+	}
+	header, err := s.store.GetHeader(s.ctx, height)
+	if errors.Is(err, ds.ErrNotFound) {
+		// pruned, which only happens once the height is DA included
+		return nil, true, nil
+	}
+	if err != nil {
+		return nil, true, err
+	}
+	return header, true, nil
 }
 
 // initializeState loads the current sync state
@@ -394,6 +415,22 @@ func (s *Syncer) initializeState() error {
 	}
 	if s.headerStore != nil && s.headerStore.Height() > state.LastBlockHeight {
 		daHeight = max(daHeight, s.cache.DaHeight())
+	}
+
+	if s.daClient != nil && state.LastBlockHeight > 0 && s.config.DA.StartHeight == 0 {
+		start, err := cache.ReplayStart(s.ctx, s.store, state.LastBlockHeight, daHeight, s.genesis.DAStartHeight)
+		if err != nil {
+			s.logger.Warn().Err(err).Msg("cannot determine DA replay start, replaying from genesis")
+			start = s.genesis.DAStartHeight
+		}
+		if start < daHeight {
+			s.logger.Info().
+				Uint64("previous_da_start_height", daHeight).
+				Uint64("da_start_height", start).
+				Bool("from_genesis", start == s.genesis.DAStartHeight).
+				Msg("rewinding DA replay to recover inclusion evidence")
+		}
+		daHeight = start
 	}
 
 	// dev mode for da start height
@@ -552,22 +589,53 @@ func (s *Syncer) waitForGenesis() bool {
 	return true
 }
 
+const maxPendingEvents = 100
+
+var errPendingFull = errors.New("pending event queue full")
+
+// Retry in place because matching consumes headers, including ones from earlier DA heights.
+func (s *Syncer) pipeDAEvent(ctx context.Context, event common.DAHeightEvent) error {
+	for {
+		err := s.PipeEvent(ctx, event)
+		if !errors.Is(err, errPendingFull) {
+			return err
+		}
+		if !s.sleepOrDone(ctx, 10*time.Millisecond) {
+			return ctx.Err()
+		}
+	}
+}
+
+// PipeEvent admits events without blocking the caller.
 func (s *Syncer) PipeEvent(ctx context.Context, event common.DAHeightEvent) error {
-	// Avoid sending already seen events to channel (would have been skipped in processHeightEvent anyway)
-	if s.cache.IsHeaderSeen(event.Header.Hash().String()) {
+	next := s.getLastState().LastBlockHeight + 1
+	// Keep scanning across gaps when the missing block may be at a later DA height.
+	if event.Source == common.SourceDA && event.Header.Height() > next &&
+		s.cache.PendingEventsCount() >= maxPendingEvents &&
+		(len(s.heightInCh) > 0 || s.inFlight.Load() > 0 || s.cache.HasPendingEvent(next)) {
+		return errPendingFull
+	}
+	return s.enqueueEvent(ctx, event)
+}
+
+func (s *Syncer) enqueueEvent(ctx context.Context, event common.DAHeightEvent) error {
+	// Pending events are drained starting at the next uncommitted height.
+	height := event.Header.Height()
+	if height <= s.getLastState().LastBlockHeight {
+		s.removePendingDAData(&event)
 		return nil
 	}
 
 	select {
 	case s.heightInCh <- event:
 		return nil
-	case <-ctx.Done():
-		s.cache.SetPendingEvent(event.Header.Height(), &event)
-		return ctx.Err()
 	default:
-		s.cache.SetPendingEvent(event.Header.Height(), &event)
+		s.cache.SetPendingEvent(height, &event)
+		if height <= s.getLastState().LastBlockHeight {
+			s.removePendingDAData(s.cache.GetNextPendingEvent(height))
+		}
+		return ctx.Err()
 	}
-	return nil
 }
 
 func (s *Syncer) processHeightEvent(ctx context.Context, event *common.DAHeightEvent) {
@@ -588,7 +656,7 @@ func (s *Syncer) processHeightEvent(ctx context.Context, event *common.DAHeightE
 	}
 
 	// Skip if already processed
-	if height <= currentHeight || s.cache.IsHeaderSeen(headerHash) {
+	if height <= currentHeight {
 		s.removePendingDAData(event)
 		s.logger.Debug().
 			Uint64("height", height).
@@ -835,23 +903,38 @@ func (s *Syncer) trySyncNextBlockWithState(ctx context.Context, event *common.DA
 		counter.Add(1)
 	}
 
-	// Mark as seen
-	s.cache.SetHeaderSeen(headerHash, header.Height())
-	if !bytes.Equal(header.DataHash, common.DataHashForEmptyTxs) {
-		s.cache.SetDataSeen(data.DACommitment().String(), newState.LastBlockHeight)
-	}
-
 	if s.p2pHandler != nil {
 		s.p2pHandler.SetProcessedHeight(newState.LastBlockHeight)
 	}
 
+	// A duplicate can arrive while the block is being committed.
+	s.removePendingDAData(s.cache.GetNextPendingEvent(newState.LastBlockHeight))
+
 	s.removePendingDAData(event)
+
+	if !bytes.Equal(currentState.NextProposerAddress, newState.NextProposerAddress) {
+		s.releaseHeldDAEvents(ctx)
+	}
 
 	return nil
 }
 
+// releaseHeldDAEvents hands over DA blocks held back until the rotation that
+// was just applied. In subscription mode nothing else rechecks them until
+// another blob lands in the chain's namespaces.
+func (s *Syncer) releaseHeldDAEvents(ctx context.Context) {
+	releaser, ok := s.daRetriever.(heldEventReleaser)
+	if !ok {
+		return
+	}
+	for _, event := range releaser.releaseHeld(ctx) {
+		// The process loop cannot wait for itself to drain the queue.
+		_ = s.enqueueEvent(ctx, event)
+	}
+}
+
 func (s *Syncer) removePendingDAData(event *common.DAHeightEvent) {
-	if event.Source != common.SourceDA {
+	if event == nil || event.Source != common.SourceDA {
 		return
 	}
 
