@@ -1,8 +1,6 @@
 package store
 
 import (
-	"runtime"
-
 	badger4 "github.com/ipfs/go-ds-badger4"
 )
 
@@ -27,20 +25,18 @@ func BadgerOptions() *badger4.Options {
 	opts.Options = opts.WithNumLevelZeroTables(10)
 	// Stall threshold is raised to avoid write throttling under heavy load.
 	opts.Options = opts.WithNumLevelZeroTablesStall(20)
-	// Scale compaction workers to available CPUs without over-saturating.
-	opts.Options = opts.WithNumCompactors(compactorCount())
 
 	return &opts
 }
 
-func compactorCount() int {
-	// Badger defaults to 4; keep a modest range to avoid compaction thrash.
-	count := runtime.NumCPU()
-	if count < 4 {
-		return 4
+// KVStoreOption overrides one of the BadgerOptions defaults.
+type KVStoreOption func(*badger4.Options)
+
+// WithNumCompactors sets the number of concurrent Badger compaction workers.
+// Each worker buffers whole SST files while rewriting them, so peak memory
+// during compaction grows with this value.
+func WithNumCompactors(n int) KVStoreOption {
+	return func(opts *badger4.Options) {
+		opts.Options = opts.WithNumCompactors(n)
 	}
-	if count > 8 {
-		return 8
-	}
-	return count
 }

@@ -13,9 +13,13 @@ import (
 const EvPrefix = "0"
 
 // NewDefaultKVStore creates instance of default key-value store.
-func NewDefaultKVStore(rootDir, dbPath, dbName string) (ds.Batching, error) {
+func NewDefaultKVStore(rootDir, dbPath, dbName string, options ...KVStoreOption) (ds.Batching, error) {
 	path := filepath.Join(rootify(rootDir, dbPath), dbName)
-	return badger4.NewDatastore(path, BadgerOptions())
+	opts := BadgerOptions()
+	for _, option := range options {
+		option(opts)
+	}
+	return badger4.NewDatastore(path, opts)
 }
 
 // NewPrefixKVStore creates a new key-value store with a prefix applied to all keys.

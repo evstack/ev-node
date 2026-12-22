@@ -9,6 +9,7 @@ This document provides a comprehensive reference for all configuration options a
 - [Base Configuration](#base-configuration)
   - [Root Directory](#root-directory)
   - [Database Path](#database-path)
+  - [Database Compactors](#database-compactors)
   - [Chain ID](#chain-id)
 - [Node Configuration (`node`)](#node-configuration-node)
   - [Aggregator Mode](#aggregator-mode)
@@ -162,6 +163,24 @@ db_path: "data"
 _Example:_ `--evnode.db_path "node_db"`
 _Default:_ `"data"`
 _Constant:_ `FlagDBPath`
+
+### Database Compactors
+
+**Description:**
+The number of workers that compact the node database concurrently. Each worker buffers whole database files in memory while rewriting them, so peak memory during compaction grows with this value. Lower it if the node runs out of memory during compaction. Raise it if compaction cannot keep up with sustained heavy writes. The minimum is `2`.
+
+**YAML:**
+Set this in your configuration file at the top level:
+
+```yaml
+db_compactors: 4
+```
+
+**Command-line Flag:**
+`--evnode.db_compactors <int>`
+_Example:_ `--evnode.db_compactors 2`
+_Default:_ `4`
+_Constant:_ `FlagDBCompactors`
 
 ### Chain ID
 
