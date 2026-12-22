@@ -21,6 +21,7 @@ func TestDefaultConfig(t *testing.T) {
 	def.RootDir = t.TempDir()
 
 	assert.Equal(t, "data", def.DBPath)
+	assert.Equal(t, 4, def.DBCompactors)
 	assert.Equal(t, false, def.Node.Aggregator)
 	assert.Equal(t, false, def.Node.Promotable)
 	assert.Equal(t, false, def.Node.Light)
@@ -112,6 +113,21 @@ func TestConfigValidate_AggregatorCanBeInitializedWithoutDAAddress(t *testing.T)
 	require.NoError(t, cfg.Validate())
 }
 
+func TestConfigValidate_DBCompactors(t *testing.T) {
+	for n, valid := range map[int]bool{-1: false, 0: false, 1: false, 2: true, 8: true} {
+		cfg := DefaultConfig()
+		cfg.RootDir = t.TempDir()
+		cfg.DBCompactors = n
+
+		err := cfg.Validate()
+		if valid {
+			assert.NoError(t, err, "db_compactors=%d", n)
+		} else {
+			assert.ErrorContains(t, err, "db_compactors", "db_compactors=%d", n)
+		}
+	}
+}
+
 func TestAddFlags(t *testing.T) {
 	// AddFlags and the assertions below each call DefaultConfig(), whose DA.Namespace
 	// is randString-seeded by time.Now().Unix(); run in a synctest bubble so both calls observe the same fake clock.
@@ -127,6 +143,7 @@ func TestAddFlags(t *testing.T) {
 
 		// Test specific flags
 		assertFlagValue(t, flags, FlagDBPath, DefaultConfig().DBPath)
+		assertFlagValue(t, flags, FlagDBCompactors, DefaultConfig().DBCompactors)
 		assertFlagValue(t, flags, FlagClearCache, DefaultConfig().ClearCache)
 
 		// Node flags
@@ -229,7 +246,7 @@ func TestAddFlags(t *testing.T) {
 		assertFlagValue(t, flags, FlagPruningInterval, DefaultConfig().Pruning.Interval.Duration)
 
 		// Count the number of flags we're explicitly checking
-		expectedFlagCount := 92 // Update this number if you add more flag checks above
+		expectedFlagCount := 93 // Update this number if you add more flag checks above
 
 		// Get the actual number of flags (both regular and persistent)
 		actualFlagCount := 0

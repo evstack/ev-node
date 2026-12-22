@@ -29,6 +29,8 @@ const (
 	FlagRootDir = "home"
 	// FlagDBPath is a flag for specifying the database path
 	FlagDBPath = FlagPrefixEvnode + "db_path"
+	// FlagDBCompactors is a flag for specifying the number of concurrent database compaction workers
+	FlagDBCompactors = FlagPrefixEvnode + "db_compactors"
 
 	// Node configuration flags
 
@@ -236,7 +238,8 @@ type Config struct {
 	ClearCache bool   `mapstructure:"-" yaml:"-" comment:"Clear the cache"`
 
 	// Base configuration
-	DBPath string `mapstructure:"db_path" yaml:"db_path" comment:"Path inside the root directory where the database is located"`
+	DBPath       string `mapstructure:"db_path" yaml:"db_path" comment:"Path inside the root directory where the database is located"`
+	DBCompactors int    `mapstructure:"db_compactors" yaml:"db_compactors" comment:"Number of concurrent database compaction workers (minimum 2). Lower values reduce peak memory during compaction; higher values help compaction keep up with sustained heavy writes."`
 	// P2P configuration
 	P2P P2PConfig `mapstructure:"p2p" yaml:"p2p"`
 
@@ -570,6 +573,11 @@ func (c *Config) Validate() error {
 		return fmt.Errorf("root directory cannot be empty")
 	}
 
+	// Badger refuses to open with 1, and 0 disables compaction until writes block.
+	if c.DBCompactors < 2 {
+		return fmt.Errorf("evnode.db_compactors must be at least 2, got %d", c.DBCompactors)
+	}
+
 	fullDir := filepath.Dir(c.ConfigPath())
 	if err := os.MkdirAll(fullDir, 0o750); err != nil {
 		return fmt.Errorf("could not create directory %q: %w", fullDir, err)
@@ -685,6 +693,7 @@ func AddFlags(cmd *cobra.Command) {
 
 	// Add base flags
 	cmd.Flags().String(FlagDBPath, def.DBPath, "path for node database")
+	cmd.Flags().Int(FlagDBCompactors, def.DBCompactors, "number of concurrent database compaction workers (minimum 2)")
 	cmd.Flags().Bool(FlagClearCache, def.ClearCache, "clear the cache")
 
 	// Node configuration flags
