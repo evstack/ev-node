@@ -385,6 +385,24 @@ func TestLoad_EnvVars(t *testing.T) {
 	}
 }
 
+func TestLoad_EnvVarsWithoutFlags(t *testing.T) {
+	executable, err := os.Executable()
+	require.NoError(t, err)
+	prefix := filepath.Base(executable)
+	t.Setenv(prefix+"_DB_PATH", "from-env")
+	t.Setenv(prefix+"_NODE.BLOCK_TIME", "7s")
+
+	// Like rollback and unsafe-clean, this command does not call AddFlags.
+	cmd := &cobra.Command{Use: "test"}
+	AddGlobalFlags(cmd, "test")
+	require.NoError(t, cmd.ParseFlags([]string{"--home", t.TempDir()}))
+
+	cfg, err := Load(cmd)
+	require.NoError(t, err)
+	assert.Equal(t, "from-env", cfg.DBPath)
+	assert.Equal(t, 7*time.Second, cfg.Node.BlockTime.Duration)
+}
+
 func TestLoadFromViper(t *testing.T) {
 	tempDir := t.TempDir()
 
