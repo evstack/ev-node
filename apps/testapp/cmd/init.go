@@ -26,15 +26,9 @@ func InitCmd() *cobra.Command {
 				return fmt.Errorf("error reading home flag: %w", err)
 			}
 
-			aggregator, err := cmd.Flags().GetBool(rollconf.FlagAggregator)
-			if err != nil {
-				return fmt.Errorf("error reading aggregator flag: %w", err)
-			}
-
 			// ignore error, as we are creating a new config
 			// we use load in order to parse all the flags
 			cfg, _ := rollconf.Load(cmd)
-			cfg.Node.Aggregator = aggregator
 			cfg.Node.BlockTime = rollconf.DurationWrapper{Duration: 100 * time.Millisecond}
 			if err := cfg.Validate(); err != nil {
 				return fmt.Errorf("error validating config: %w", err)

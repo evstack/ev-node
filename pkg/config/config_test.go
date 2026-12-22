@@ -349,6 +349,60 @@ signer:
 	assert.Equal(t, "127.0.0.1:7332", config.RPC.Address, "RPCAddress should be set from flag")
 }
 
+func TestLoad_EnvVars(t *testing.T) {
+	executable, err := os.Executable()
+	require.NoError(t, err)
+	prefix := filepath.Base(executable)
+
+	tests := []struct {
+		name     string
+		env      string
+		args     []string
+		expected string
+	}{
+		{name: "prefixed variable overrides YAML", env: prefix + "_DB_PATH", expected: "from-env"},
+		{name: "flag overrides prefixed variable", env: prefix + "_DB_PATH", args: []string{"--evnode.db_path", "from-flag"}, expected: "from-flag"},
+		{name: "unprefixed variable is ignored", env: "DB_PATH", expected: "from-yaml"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			home := t.TempDir()
+			yamlPath := filepath.Join(home, AppConfigDir, ConfigName)
+			require.NoError(t, os.MkdirAll(filepath.Dir(yamlPath), 0o700))
+			require.NoError(t, os.WriteFile(yamlPath, []byte("db_path: from-yaml\n"), 0o600))
+			t.Setenv(tt.env, "from-env")
+
+			cmd := &cobra.Command{Use: "test"}
+			AddFlags(cmd)
+			AddGlobalFlags(cmd, "test")
+			require.NoError(t, cmd.ParseFlags(append([]string{"--home", home}, tt.args...)))
+
+			cfg, err := Load(cmd)
+			require.NoError(t, err)
+			assert.Equal(t, tt.expected, cfg.DBPath)
+		})
+	}
+}
+
+func TestLoad_EnvVarsWithoutFlags(t *testing.T) {
+	executable, err := os.Executable()
+	require.NoError(t, err)
+	prefix := filepath.Base(executable)
+	t.Setenv(prefix+"_DB_PATH", "from-env")
+	t.Setenv(prefix+"_NODE.BLOCK_TIME", "7s")
+
+	// Like rollback and unsafe-clean, this command does not call AddFlags.
+	cmd := &cobra.Command{Use: "test"}
+	AddGlobalFlags(cmd, "test")
+	require.NoError(t, cmd.ParseFlags([]string{"--home", t.TempDir()}))
+
+	cfg, err := Load(cmd)
+	require.NoError(t, err)
+	assert.Equal(t, "from-env", cfg.DBPath)
+	assert.Equal(t, 7*time.Second, cfg.Node.BlockTime.Duration)
+}
+
 func TestLoadFromViper(t *testing.T) {
 	tempDir := t.TempDir()
 

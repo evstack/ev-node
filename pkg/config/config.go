@@ -827,7 +827,6 @@ func Load(cmd *cobra.Command) (Config, error) {
 	v.SetConfigFile(filepath.Join(home, AppConfigDir, ConfigName))
 	_ = v.BindPFlags(cmd.Flags())
 	_ = v.BindPFlags(cmd.PersistentFlags())
-	v.AutomaticEnv()
 
 	// get the executable name
 	executableName, err := os.Executable()
@@ -836,6 +835,9 @@ func Load(cmd *cobra.Command) (Config, error) {
 	}
 
 	if err := bindFlags(path.Base(executableName), cmd, v); err != nil {
+		return Config{}, err
+	}
+	if err := bindEnvVars(path.Base(executableName), v); err != nil {
 		return Config{}, err
 	}
 
@@ -948,6 +950,27 @@ func loadFromViper(v *viper.Viper, home string) (Config, error) {
 	return cfg, nil
 }
 
+// envVarName returns the environment variable for a config key, e.g.
+// evm_DB_PATH for db_path.
+func envVarName(basename, key string) string {
+	return fmt.Sprintf("%s_%s", basename, strings.ToUpper(strings.ReplaceAll(key, "-", "_")))
+}
+
+// bindEnvVars binds every evnode option, including those the running command
+// has no flag for. Otherwise start and unsafe-clean, given the same environment,
+// could resolve different databases.
+func bindEnvVars(basename string, v *viper.Viper) error {
+	all := &cobra.Command{}
+	AddFlags(all)
+
+	var errs error
+	all.Flags().VisitAll(func(f *pflag.Flag) {
+		key := strings.TrimPrefix(f.Name, FlagPrefixEvnode)
+		errs = errors.Join(errs, v.BindEnv(key, envVarName(basename, key)))
+	})
+	return errs
+}
+
 func bindFlags(basename string, cmd *cobra.Command, v *viper.Viper) (err error) {
 	defer func() {
 		if r := recover(); r != nil {
@@ -962,7 +985,7 @@ func bindFlags(basename string, cmd *cobra.Command, v *viper.Viper) (err error) 
 
 		// Environment variables can't have dashes in them, so bind them to their equivalent
 		// keys with underscores, e.g. --favorite-color to STING_FAVORITE_COLOR
-		err = v.BindEnv(flagName, fmt.Sprintf("%s_%s", basename, strings.ToUpper(strings.ReplaceAll(flagName, "-", "_"))))
+		err = v.BindEnv(flagName, envVarName(basename, flagName))
 		if err != nil {
 			panic(err)
 		}
@@ -976,7 +999,7 @@ func bindFlags(basename string, cmd *cobra.Command, v *viper.Viper) (err error) 
 		// viper has a value.
 		if !f.Changed && v.IsSet(flagName) {
 			val := v.Get(flagName)
-			err = cmd.Flags().Set(flagName, fmt.Sprintf("%v", val))
+			err = cmd.Flags().Set(f.Name, fmt.Sprintf("%v", val))
 			if err != nil {
 				panic(err)
 			}

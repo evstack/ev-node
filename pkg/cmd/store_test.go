@@ -34,6 +34,30 @@ func TestUnsafeCleanDataDir(t *testing.T) {
 	require.Empty(t, entries)
 }
 
+func TestStoreUnsafeCleanCmd_UsesEnvDBPath(t *testing.T) {
+	home := t.TempDir()
+	defaultFile := filepath.Join(home, "data", "keep")
+	envFile := filepath.Join(home, "envdata", "remove")
+	for _, file := range []string{defaultFile, envFile} {
+		require.NoError(t, os.MkdirAll(filepath.Dir(file), 0o750))
+		require.NoError(t, os.WriteFile(file, nil, 0o600))
+	}
+
+	executable, err := os.Executable()
+	require.NoError(t, err)
+	t.Setenv(filepath.Base(executable)+"_DB_PATH", "envdata")
+
+	// A fresh command, since flags parsed on the shared one persist across tests.
+	rootCmd := &cobra.Command{Use: "root"}
+	rootCmd.PersistentFlags().String("home", "", "root directory")
+	rootCmd.AddCommand(&cobra.Command{Use: "unsafe-clean", RunE: StoreUnsafeCleanCmd.RunE})
+	rootCmd.SetArgs([]string{"unsafe-clean", "--home", home})
+	require.NoError(t, rootCmd.Execute())
+
+	require.FileExists(t, defaultFile)
+	require.NoFileExists(t, envFile)
+}
+
 func TestStoreUnsafeCleanCmd(t *testing.T) {
 	tempDir := t.TempDir()
 	dataDir := filepath.Join(tempDir, "data")

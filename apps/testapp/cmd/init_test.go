@@ -82,3 +82,24 @@ func TestInitCommand(t *testing.T) {
 	require.Contains(t, yamlContent, "address: ")
 	require.Contains(t, yamlContent, "http://localhost:7980")
 }
+
+func TestInitCommand_AggregatorFromEnv(t *testing.T) {
+	home := t.TempDir()
+	passphraseFile := filepath.Join(home, "passphrase")
+	require.NoError(t, os.WriteFile(passphraseFile, []byte("test"), 0o600))
+
+	executable, err := os.Executable()
+	require.NoError(t, err)
+	t.Setenv(filepath.Base(executable)+"_NODE.AGGREGATOR", "true")
+
+	cmd := &cobra.Command{Use: "test"}
+	cmd.AddCommand(InitCmd())
+	rollconf.AddGlobalFlags(cmd, "testapp")
+	cmd.SetArgs([]string{"init", "--home", home, "--evnode.signer.passphrase_file", passphraseFile})
+	require.NoError(t, cmd.Execute())
+
+	content, err := os.ReadFile(filepath.Join(home, "config", rollconf.ConfigName)) //nolint:gosec // test-controlled path
+	require.NoError(t, err)
+	require.Contains(t, string(content), "aggregator: true")
+	require.FileExists(t, filepath.Join(home, "config", "signer.json"))
+}
