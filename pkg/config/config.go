@@ -818,7 +818,6 @@ func Load(cmd *cobra.Command) (Config, error) {
 	v.SetConfigFile(filepath.Join(home, AppConfigDir, ConfigName))
 	_ = v.BindPFlags(cmd.Flags())
 	_ = v.BindPFlags(cmd.PersistentFlags())
-	v.AutomaticEnv()
 
 	// get the executable name
 	executableName, err := os.Executable()
@@ -967,7 +966,7 @@ func bindFlags(basename string, cmd *cobra.Command, v *viper.Viper) (err error) 
 		// viper has a value.
 		if !f.Changed && v.IsSet(flagName) {
 			val := v.Get(flagName)
-			err = cmd.Flags().Set(flagName, fmt.Sprintf("%v", val))
+			err = cmd.Flags().Set(f.Name, fmt.Sprintf("%v", val))
 			if err != nil {
 				panic(err)
 			}
