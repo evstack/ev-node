@@ -54,8 +54,9 @@ func DefaultConfig() Config {
 	defaultBlockTime := DurationWrapper{1 * time.Second}
 	defaultReadinessWindowSeconds := uint64(15)
 	return Config{
-		RootDir: DefaultRootDir,
-		DBPath:  "data",
+		RootDir:      DefaultRootDir,
+		DBPath:       "data",
+		DBCompactors: 4,
 		P2P: P2PConfig{
 			ListenAddress:          "/ip4/0.0.0.0/tcp/7676",
 			Peers:                  "",
