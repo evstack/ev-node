@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797942511956,
+  "lastUpdate": 1797944903640,
   "repoUrl": "https://github.com/evstack/ev-node",
   "entries": {
     "EVM Contract Roundtrip": [
@@ -46,6 +46,54 @@ window.BENCHMARK_DATA = {
           {
             "name": "BenchmarkEvmContractRoundtrip - allocs/op",
             "value": 36016,
+            "unit": "allocs/op",
+            "extra": "2 times\n4 procs"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "damiannolan@gmail.com",
+            "name": "Damian Nolan",
+            "username": "damiannolan"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "cc0aa525420d540137822cc2f0cf7fa72ee95452",
+          "message": "fix(config): apply settings from environment variables (#3548)\n\n* fix(config): apply settings from environment variables\n\nSetting an evnode option through an environment variable, such as\nevm_DB_PATH, stopped the node from starting with \"no such flag -db_path\":\nbindFlags looked the flag up without its evnode. prefix.\n\nAlso stop viper matching unprefixed variables. They hit the same error\nbefore, but with the lookup fixed, an unrelated DB_PATH in the environment\nwould silently point the node at a different database.\n\n* fix(config): resolve environment variables the same way in every command\n\nLoad only read variables for options the running command had flags for. With\nevm_DB_PATH set, start opened that database while rollback and unsafe-clean\nfell back to the YAML or default path, so unsafe-clean could delete the wrong\ndata directory. Bind every evnode option regardless of the command's flags.\n\nAlso stop init overwriting the loaded aggregator setting with its flag value,\nwhich ignored the environment variable and skipped creating the signer.",
+          "timestamp": "2026-12-22T14:02:57+01:00",
+          "tree_id": "8d56c94592f18488ea2ceb4935df6382d51b1a96",
+          "url": "https://github.com/evstack/ev-node/commit/cc0aa525420d540137822cc2f0cf7fa72ee95452"
+        },
+        "date": 1797944898660,
+        "tool": "go",
+        "benches": [
+          {
+            "name": "BenchmarkEvmContractRoundtrip",
+            "value": 923128400,
+            "unit": "ns/op\t 4315920 B/op\t   37094 allocs/op",
+            "extra": "2 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkEvmContractRoundtrip - ns/op",
+            "value": 923128400,
+            "unit": "ns/op",
+            "extra": "2 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkEvmContractRoundtrip - B/op",
+            "value": 4315920,
+            "unit": "B/op",
+            "extra": "2 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkEvmContractRoundtrip - allocs/op",
+            "value": 37094,
             "unit": "allocs/op",
             "extra": "2 times\n4 procs"
           }
