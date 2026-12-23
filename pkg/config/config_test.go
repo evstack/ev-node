@@ -151,9 +151,11 @@ func TestConfigValidate_DBBadgerOptions(t *testing.T) {
 		"numlevelzerotables=5; compression=none;": "",
 		"numcompactors=0":                         "db_compactors",
 		"valuethreshold=1024":                     "db_value_threshold",
+		"vlogpercentile=0.99":                     "db_value_threshold",
 		"valuedir=/tmp":                           "db_path",
 		"syncwrites=true; InMemory = true":        "inmemory cannot be overridden",
 		"readonly=true":                           "readonly cannot be overridden",
+		"maxlevels=8":                             "maxlevels cannot be overridden",
 	} {
 		cfg := DefaultConfig()
 		cfg.RootDir = t.TempDir()

@@ -547,19 +547,20 @@ func (c RaftConfig) Validate() error {
 }
 
 // validateBadgerOptions rejects options that would lose data, bypass safety
-// checks, or conflict with a dedicated setting. Badger itself rejects unknown
-// names and malformed values when the options are applied.
+// checks, conflict with a dedicated setting, or leave a store that default
+// options cannot reopen. Badger itself rejects unknown names and malformed
+// values when the options are applied.
 func validateBadgerOptions(opts string) error {
 	for opt := range strings.SplitSeq(opts, ";") {
 		name, _, _ := strings.Cut(opt, "=")
 		switch name = strings.ToLower(strings.TrimSpace(name)); name {
 		case "numcompactors":
 			return errors.New("use evnode.db_compactors instead of numcompactors")
-		case "valuethreshold":
-			return errors.New("use evnode.db_value_threshold instead of valuethreshold")
+		case "valuethreshold", "vlogpercentile": // vlogpercentile replaces the threshold at runtime
+			return fmt.Errorf("use evnode.db_value_threshold instead of %s", name)
 		case "dir", "valuedir":
 			return fmt.Errorf("use evnode.db_path instead of %s", name)
-		case "inmemory", "readonly", "bypasslockguard", "namespaceoffset":
+		case "inmemory", "readonly", "bypasslockguard", "namespaceoffset", "maxlevels":
 			return fmt.Errorf("%s cannot be overridden", name)
 		}
 	}

@@ -209,7 +209,12 @@ _Constant:_ `FlagDBValueThreshold`
 **Description:**
 Advanced overrides for other [Badger options](https://pkg.go.dev/github.com/dgraph-io/badger/v4#Options), written as `name=value` pairs separated by semicolons. Names are the lowercase field names of Badger's `Options` struct. The node exits at startup if a name or value is invalid. Wrong values can degrade the node, and names can change when ev-node upgrades Badger.
 
-`numcompactors` and `valuethreshold` have their own settings above. `dir`, `valuedir`, `inmemory`, `readonly`, `bypasslockguard` and `namespaceoffset` are rejected.
+`numcompactors` and `valuethreshold` have their own settings above. `dir`, `valuedir`, `inmemory`, `readonly`, `bypasslockguard`, `namespaceoffset`, `maxlevels` and `vlogpercentile` are rejected.
+
+If you change `memtablesize`:
+
+- `db_value_threshold` must be at most 15% of it, otherwise the node exits at startup.
+- Before lowering it again, or running a version or tool that uses the default, stop the node cleanly. After a crash, restart once with the larger value and stop cleanly first, otherwise the database may fail to open.
 
 **YAML:**
 Set this in your configuration file at the top level:
