@@ -31,6 +31,10 @@ const (
 	FlagDBPath = FlagPrefixEvnode + "db_path"
 	// FlagDBCompactors is a flag for specifying the number of concurrent database compaction workers
 	FlagDBCompactors = FlagPrefixEvnode + "db_compactors"
+	// FlagDBValueThreshold is a flag for specifying the size at which values are stored in the database's value log
+	FlagDBValueThreshold = FlagPrefixEvnode + "db_value_threshold"
+	// FlagDBBadgerOptions is a flag for overriding other Badger options
+	FlagDBBadgerOptions = FlagPrefixEvnode + "db_badger_options"
 
 	// Node configuration flags
 
@@ -238,8 +242,10 @@ type Config struct {
 	ClearCache bool   `mapstructure:"-" yaml:"-" comment:"Clear the cache"`
 
 	// Base configuration
-	DBPath       string `mapstructure:"db_path" yaml:"db_path" comment:"Path inside the root directory where the database is located"`
-	DBCompactors int    `mapstructure:"db_compactors" yaml:"db_compactors" comment:"Number of concurrent database compaction workers (minimum 2). Lower values reduce peak memory during compaction; higher values help compaction keep up with sustained heavy writes."`
+	DBPath           string `mapstructure:"db_path" yaml:"db_path" comment:"Path inside the root directory where the database is located"`
+	DBCompactors     int    `mapstructure:"db_compactors" yaml:"db_compactors" comment:"Number of concurrent database compaction workers (minimum 2). Lower values reduce peak memory during compaction; higher values help compaction keep up with sustained heavy writes."`
+	DBValueThreshold int64  `mapstructure:"db_value_threshold" yaml:"db_value_threshold" comment:"Values of at least this many bytes (1 to 1048576) are stored in the value log, which compaction does not rewrite. Lower values reduce memory during compaction but use more disk, because the value log is not compressed. Only applies to new writes."`
+	DBBadgerOptions  string `mapstructure:"db_badger_options" yaml:"db_badger_options" comment:"Advanced: overrides for other Badger options, for example \"numlevelzerotables=5; compression=none\". Wrong values can degrade the node."`
 	// P2P configuration
 	P2P P2PConfig `mapstructure:"p2p" yaml:"p2p"`
 
@@ -540,6 +546,26 @@ func (c RaftConfig) Validate() error {
 	return multiErr
 }
 
+// validateBadgerOptions rejects options that would lose data, bypass safety
+// checks, or conflict with a dedicated setting. Badger itself rejects unknown
+// names and malformed values when the options are applied.
+func validateBadgerOptions(opts string) error {
+	for opt := range strings.SplitSeq(opts, ";") {
+		name, _, _ := strings.Cut(opt, "=")
+		switch name = strings.ToLower(strings.TrimSpace(name)); name {
+		case "numcompactors":
+			return errors.New("use evnode.db_compactors instead of numcompactors")
+		case "valuethreshold":
+			return errors.New("use evnode.db_value_threshold instead of valuethreshold")
+		case "dir", "valuedir":
+			return fmt.Errorf("use evnode.db_path instead of %s", name)
+		case "inmemory", "readonly", "bypasslockguard", "namespaceoffset":
+			return fmt.Errorf("%s cannot be overridden", name)
+		}
+	}
+	return nil
+}
+
 // Validate validates the config and ensures that the root directory exists.
 // It creates the directory if it does not exist.
 func (c *Config) Validate() error {
@@ -576,6 +602,13 @@ func (c *Config) Validate() error {
 	// Badger refuses to open with 1, and 0 disables compaction until writes block.
 	if c.DBCompactors < 2 {
 		return fmt.Errorf("evnode.db_compactors must be at least 2, got %d", c.DBCompactors)
+	}
+	// Badger refuses to open above 1 MiB.
+	if c.DBValueThreshold < 1 || c.DBValueThreshold > 1<<20 {
+		return fmt.Errorf("evnode.db_value_threshold must be between 1 and %d, got %d", 1<<20, c.DBValueThreshold)
+	}
+	if err := validateBadgerOptions(c.DBBadgerOptions); err != nil {
+		return fmt.Errorf("evnode.db_badger_options: %w", err)
 	}
 
 	fullDir := filepath.Dir(c.ConfigPath())
@@ -694,6 +727,8 @@ func AddFlags(cmd *cobra.Command) {
 	// Add base flags
 	cmd.Flags().String(FlagDBPath, def.DBPath, "path for node database")
 	cmd.Flags().Int(FlagDBCompactors, def.DBCompactors, "number of concurrent database compaction workers (minimum 2)")
+	cmd.Flags().Int64(FlagDBValueThreshold, def.DBValueThreshold, "store values of at least this many bytes in the database's value log (1 to 1048576)")
+	cmd.Flags().String(FlagDBBadgerOptions, def.DBBadgerOptions, "advanced: overrides for other Badger options, for example \"numlevelzerotables=5; compression=none\"")
 	cmd.Flags().Bool(FlagClearCache, def.ClearCache, "clear the cache")
 
 	// Node configuration flags

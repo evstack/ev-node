@@ -2,6 +2,8 @@ package store
 
 import (
 	badger4 "github.com/ipfs/go-ds-badger4"
+
+	"github.com/evstack/ev-node/pkg/config"
 )
 
 const (
@@ -38,5 +40,17 @@ type KVStoreOption func(*badger4.Options)
 func WithNumCompactors(n int) KVStoreOption {
 	return func(opts *badger4.Options) {
 		opts.Options = opts.WithNumCompactors(n)
+	}
+}
+
+// WithConfig applies the database settings of the node config. The config must
+// have been validated: Badger exits the process on malformed DBBadgerOptions.
+func WithConfig(cfg config.Config) KVStoreOption {
+	return func(opts *badger4.Options) {
+		WithNumCompactors(cfg.DBCompactors)(opts)
+		opts.Options = opts.WithValueThreshold(cfg.DBValueThreshold)
+		if cfg.DBBadgerOptions != "" {
+			opts.Options = opts.FromSuperFlag(cfg.DBBadgerOptions)
+		}
 	}
 }

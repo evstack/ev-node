@@ -22,6 +22,8 @@ func TestDefaultConfig(t *testing.T) {
 
 	assert.Equal(t, "data", def.DBPath)
 	assert.Equal(t, 4, def.DBCompactors)
+	assert.Equal(t, int64(1<<20), def.DBValueThreshold)
+	assert.Empty(t, def.DBBadgerOptions)
 	assert.Equal(t, false, def.Node.Aggregator)
 	assert.Equal(t, false, def.Node.Promotable)
 	assert.Equal(t, false, def.Node.Light)
@@ -128,6 +130,44 @@ func TestConfigValidate_DBCompactors(t *testing.T) {
 	}
 }
 
+func TestConfigValidate_DBValueThreshold(t *testing.T) {
+	for n, valid := range map[int64]bool{-1: false, 0: false, 1: true, 1024: true, 1 << 20: true, 1<<20 + 1: false} {
+		cfg := DefaultConfig()
+		cfg.RootDir = t.TempDir()
+		cfg.DBValueThreshold = n
+
+		err := cfg.Validate()
+		if valid {
+			assert.NoError(t, err, "db_value_threshold=%d", n)
+		} else {
+			assert.ErrorContains(t, err, "db_value_threshold", "db_value_threshold=%d", n)
+		}
+	}
+}
+
+func TestConfigValidate_DBBadgerOptions(t *testing.T) {
+	for opts, wantErr := range map[string]string{
+		"": "",
+		"numlevelzerotables=5; compression=none;": "",
+		"numcompactors=0":                         "db_compactors",
+		"valuethreshold=1024":                     "db_value_threshold",
+		"valuedir=/tmp":                           "db_path",
+		"syncwrites=true; InMemory = true":        "inmemory cannot be overridden",
+		"readonly=true":                           "readonly cannot be overridden",
+	} {
+		cfg := DefaultConfig()
+		cfg.RootDir = t.TempDir()
+		cfg.DBBadgerOptions = opts
+
+		err := cfg.Validate()
+		if wantErr == "" {
+			assert.NoError(t, err, opts)
+		} else {
+			assert.ErrorContains(t, err, wantErr, opts)
+		}
+	}
+}
+
 func TestAddFlags(t *testing.T) {
 	// AddFlags and the assertions below each call DefaultConfig(), whose DA.Namespace
 	// is randString-seeded by time.Now().Unix(); run in a synctest bubble so both calls observe the same fake clock.
@@ -144,6 +184,8 @@ func TestAddFlags(t *testing.T) {
 		// Test specific flags
 		assertFlagValue(t, flags, FlagDBPath, DefaultConfig().DBPath)
 		assertFlagValue(t, flags, FlagDBCompactors, DefaultConfig().DBCompactors)
+		assertFlagValue(t, flags, FlagDBValueThreshold, DefaultConfig().DBValueThreshold)
+		assertFlagValue(t, flags, FlagDBBadgerOptions, DefaultConfig().DBBadgerOptions)
 		assertFlagValue(t, flags, FlagClearCache, DefaultConfig().ClearCache)
 
 		// Node flags
@@ -246,7 +288,7 @@ func TestAddFlags(t *testing.T) {
 		assertFlagValue(t, flags, FlagPruningInterval, DefaultConfig().Pruning.Interval.Duration)
 
 		// Count the number of flags we're explicitly checking
-		expectedFlagCount := 93 // Update this number if you add more flag checks above
+		expectedFlagCount := 95 // Update this number if you add more flag checks above
 
 		// Get the actual number of flags (both regular and persistent)
 		actualFlagCount := 0
