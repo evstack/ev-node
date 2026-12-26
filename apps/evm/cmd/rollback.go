@@ -39,7 +39,7 @@ func NewRollbackCmd() *cobra.Command {
 			}
 
 			// evolve db
-			rawEvolveDB, err := store.NewDefaultKVStore(nodeConfig.RootDir, nodeConfig.DBPath, evmDbName, store.WithNumCompactors(nodeConfig.DBCompactors))
+			rawEvolveDB, err := store.NewDefaultKVStore(nodeConfig.RootDir, nodeConfig.DBPath, evmDbName, store.WithConfig(nodeConfig))
 			if err != nil {
 				return err
 			}

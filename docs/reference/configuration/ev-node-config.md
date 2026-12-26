@@ -10,6 +10,8 @@ This document provides a comprehensive reference for all configuration options a
   - [Root Directory](#root-directory)
   - [Database Path](#database-path)
   - [Database Compactors](#database-compactors)
+  - [Database Value Threshold](#database-value-threshold)
+  - [Badger Options](#badger-options)
   - [Chain ID](#chain-id)
 - [Node Configuration (`node`)](#node-configuration-node)
   - [Aggregator Mode](#aggregator-mode)
@@ -160,6 +162,51 @@ db_compactors: 4
 _Example:_ `--evnode.db_compactors 2`
 _Default:_ `4`
 _Constant:_ `FlagDBCompactors`
+
+### Database Value Threshold
+
+**Description:**
+Values of at least this many bytes are stored in the database's value log instead of its SST files. Compaction rewrites SST files but not the value log, so a lower threshold means less data to rewrite, and smaller and less frequent memory spikes. It helps chains whose block data is usually larger than the threshold, and does nothing for chains with mostly empty blocks. The value must be between `1` and `1048576` (1 MiB).
+
+The value log is not compressed, so lowering the threshold increases disk usage. The threshold only applies to new writes: existing data stays where it is. With pruning enabled, disk space for pruned values is only freed after a later compaction.
+
+**YAML:**
+Set this in your configuration file at the top level:
+
+```yaml
+db_value_threshold: 1048576
+```
+
+**Command-line Flag:**
+`--evnode.db_value_threshold <int>`
+_Example:_ `--evnode.db_value_threshold 1024`
+_Default:_ `1048576`
+_Constant:_ `FlagDBValueThreshold`
+
+### Badger Options
+
+**Description:**
+Advanced overrides for other [Badger options](https://pkg.go.dev/github.com/dgraph-io/badger/v4#Options), written as `name=value` pairs separated by semicolons. Names are the lowercase field names of Badger's `Options` struct. The node exits at startup if a name or value is invalid. Wrong values can degrade the node, and names can change when ev-node upgrades Badger.
+
+`numcompactors` and `valuethreshold` have their own settings above. `dir`, `valuedir`, `inmemory`, `readonly`, `bypasslockguard`, `namespaceoffset`, `maxlevels` and `vlogpercentile` are rejected.
+
+If you change `memtablesize`:
+
+- `db_value_threshold` must be at most 15% of it, otherwise the node exits at startup.
+- Before lowering it again, or running a version or tool that uses the default, stop the node cleanly. After a crash, restart once with the larger value and stop cleanly first, otherwise the database may fail to open.
+
+**YAML:**
+Set this in your configuration file at the top level:
+
+```yaml
+db_badger_options: "numlevelzerotables=5; compression=none"
+```
+
+**Command-line Flag:**
+`--evnode.db_badger_options <string>`
+_Example:_ `--evnode.db_badger_options "numlevelzerotables=5"`
+_Default:_ `""`
+_Constant:_ `FlagDBBadgerOptions`
 
 ### Chain ID
 

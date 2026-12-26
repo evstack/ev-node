@@ -49,7 +49,7 @@ var RunCmd = &cobra.Command{
 		logger := rollcmd.SetupLogger(nodeConfig.Log)
 
 		// Create datastore first - needed by execution client for ExecMeta tracking
-		datastore, err := store.NewDefaultKVStore(nodeConfig.RootDir, nodeConfig.DBPath, evmDbName, store.WithNumCompactors(nodeConfig.DBCompactors))
+		datastore, err := store.NewDefaultKVStore(nodeConfig.RootDir, nodeConfig.DBPath, evmDbName, store.WithConfig(nodeConfig))
 		if err != nil {
 			return err
 		}

@@ -66,7 +66,7 @@ var RunCmd = &cobra.Command{
 			return err
 		}
 
-		datastore, err := store.NewDefaultKVStore(nodeConfig.RootDir, nodeConfig.DBPath, testDbName, store.WithNumCompactors(nodeConfig.DBCompactors))
+		datastore, err := store.NewDefaultKVStore(nodeConfig.RootDir, nodeConfig.DBPath, testDbName, store.WithConfig(nodeConfig))
 		if err != nil {
 			return err
 		}
