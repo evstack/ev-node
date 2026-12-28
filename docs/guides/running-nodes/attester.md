@@ -15,7 +15,7 @@ Attesters:
 
 The attester network feature is under active development. This documentation will be updated as the feature matures.
 
-For technical details on the validator network design, see [ADR-022: Validator Network](https://github.com/evstack/ev-node/blob/main/specs/src/adr/adr-022-validator-network.md).
+For technical details on the validator network design, see [ADR-022: Validator Network](../../adr/adr-022-validator-network.md).
 
 ## How It Works
 
